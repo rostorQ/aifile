@@ -1,0 +1,19 @@
+services:
+  agent:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile
+    container_name: dockfile-agent
+    restart: unless-stopped
+    ports:
+      # Tailscale IP에만 바인딩하여 공인망 노출을 원천 차단합니다.
+      # 예: TAILSCALE_IP=100.x.y.z
+      - "${TAILSCALE_IP:-127.0.0.1}:9090:9090"
+    environment:
+      NODE_NAME: ${NODE_NAME:-OCI-Worker}
+      AGENT_TOKEN: ${AGENT_TOKEN:?Set AGENT_TOKEN in .env}
+      ROOT_DIR: /workspace
+      DOCKER_SOCK: /var/run/docker.sock
+    volumes:
+      - ${HOST_ROOT_DIR:-/home}:/workspace
+      - /var/run/docker.sock:/var/run/docker.sock

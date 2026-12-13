@@ -1,0 +1,49 @@
+services:
+  hub:
+    build:
+      context: .
+      dockerfile: hub/Dockerfile
+    container_name: dockfile-hub
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      SESSION_SECRET: ${SESSION_SECRET:-change-me-to-a-long-random-string}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      DATA_DIR: /data
+      STATIC_DIR: /app/static
+      LOCAL_AGENT_NAME: ${LOCAL_AGENT_NAME:-OCI-Main}
+      LOCAL_AGENT_URL: http://agent:9090
+      LOCAL_AGENT_TOKEN: ${AGENT_TOKEN:?Set AGENT_TOKEN in .env}
+    volumes:
+      - hub_data:/data
+    networks:
+      - default
+      - proxy_net
+    depends_on:
+      - agent
+
+  agent:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile
+    container_name: dockfile-agent-local
+    restart: unless-stopped
+    environment:
+      NODE_NAME: ${LOCAL_AGENT_NAME:-OCI-Main}
+      AGENT_TOKEN: ${AGENT_TOKEN:?Set AGENT_TOKEN in .env}
+      ROOT_DIR: /workspace
+      DOCKER_SOCK: /var/run/docker.sock
+    volumes:
+      - ${HOST_ROOT_DIR:-/opt/stacks}:/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - default
+
+volumes:
+  hub_data:
+
+networks:
+  proxy_net:
+    external: true

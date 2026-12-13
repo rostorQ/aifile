@@ -1,0 +1,130 @@
+package main
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type Config struct {
+	ListenAddr string
+	Token      string
+	RootDir    string
+	DockerSock string
+	NodeName   string
+}
+
+func loadConfig() Config {
+	rootDir := envOr("ROOT_DIR", "/workspace")
+	absRoot, err := filepath.Abs(rootDir)
+	if err != nil {
+		log.Fatalf("invalid ROOT_DIR: %v", err)
+	}
+	return Config{
+		ListenAddr: envOr("LISTEN_ADDR", ":9090"),
+		Token:      os.Getenv("AGENT_TOKEN"),
+		RootDir:    absRoot,
+		DockerSock: envOr("DOCKER_SOCK", "/var/run/docker.sock"),
+		NodeName:   envOr("NODE_NAME", hostnameOr("oci-node")),
+	}
+}
+
+func envOr(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func hostnameOr(fallback string) string {
+	if h, err := os.Hostname(); err == nil && h != "" {
+		return h
+	}
+	return fallback
+}
+
+func main() {
+	cfg := loadConfig()
+	if cfg.Token == "" {
+		log.Fatal("AGENT_TOKEN environment variable is required")
+	}
+
+	dockerClient := NewDockerClient(cfg.DockerSock)
+	fileHandler := NewFileHandler(cfg.RootDir)
+	dockerHandler := NewDockerHandler(dockerClient)
+	statsHandler := NewStatsHandler(cfg.RootDir, dockerClient)
+	composeHandler := NewComposeHandler(fileHandler)
+
+	mux := http.NewServeMux()
+
+	// Health & Info
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		dockerOK := dockerClient.Ping(r.Context()) == nil
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":   "ok",
+			"nodeName": cfg.NodeName,
+			"rootDir":  cfg.RootDir,
+			"dockerOk": dockerOK,
+		})
+	})
+
+	// Host & Container Resource Monitoring
+	mux.HandleFunc("GET /api/stats/host", statsHandler.HostStats)
+	mux.HandleFunc("GET /api/docker/stats", statsHandler.AllContainerStats)
+
+	// Docker Compose Runner
+	mux.HandleFunc("POST /api/compose/run", composeHandler.Run)
+
+	// File Browser API
+	mux.HandleFunc("GET /api/files", fileHandler.List)
+	mux.HandleFunc("GET /api/files/content", fileHandler.ReadContent)
+	mux.HandleFunc("PUT /api/files/content", fileHandler.WriteContent)
+	mux.HandleFunc("GET /api/files/download", fileHandler.Download)
+	mux.HandleFunc("POST /api/files/upload", fileHandler.Upload)
+	mux.HandleFunc("POST /api/files/mkdir", fileHandler.Mkdir)
+	mux.HandleFunc("POST /api/files/rename", fileHandler.Rename)
+	mux.HandleFunc("DELETE /api/files", fileHandler.Delete)
+
+	// Docker Management API
+	mux.HandleFunc("GET /api/docker/containers", dockerHandler.ListContainers)
+	mux.HandleFunc("POST /api/docker/containers/{id}/{action}", dockerHandler.ContainerAction)
+	mux.HandleFunc("DELETE /api/docker/containers/{id}", dockerHandler.RemoveContainer)
+	mux.HandleFunc("GET /api/docker/containers/{id}/logs", dockerHandler.ContainerLogs)
+	mux.HandleFunc("GET /api/docker/containers/{id}/exec", dockerHandler.ContainerExec)
+	mux.HandleFunc("GET /api/docker/images", dockerHandler.ListImages)
+	mux.HandleFunc("DELETE /api/docker/images/{id}", dockerHandler.RemoveImage)
+
+	handler := authMiddleware(cfg.Token, mux)
+
+	log.Printf("DockFile Agent [%s] listening on %s (root=%s, docker=%s)",
+		cfg.NodeName, cfg.ListenAddr, cfg.RootDir, cfg.DockerSock)
+	if err := http.ListenAndServe(cfg.ListenAddr, handler); err != nil {
+		log.Fatalf("server error: %v", err)
+	}
+}
+
+func authMiddleware(token string, next http.Handler) http.Handler {
+	tokenBytes := []byte(token)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := r.Header.Get("X-Agent-Token")
+		if subtle.ConstantTimeCompare([]byte(got), tokenBytes) != 1 {
+			writeError(w, http.StatusUnauthorized, "unauthorized agent token")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
