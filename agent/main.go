@@ -59,6 +59,7 @@ func main() {
 	dockerHandler := NewDockerHandler(dockerClient)
 	statsHandler := NewStatsHandler(cfg.RootDir, dockerClient)
 	composeHandler := NewComposeHandler(fileHandler)
+	opsHandler := NewOpsHandler(cfg.RootDir, cfg.NodeName)
 
 	mux := http.NewServeMux()
 
@@ -79,6 +80,9 @@ func main() {
 
 	// Docker Compose Runner
 	mux.HandleFunc("POST /api/compose/run", composeHandler.Run)
+
+	// Safe Non-Destructive Ops Command Runner (for Agy Hub / AI automation)
+	mux.HandleFunc("POST /api/ops/exec", opsHandler.Exec)
 
 	// File Browser API
 	mux.HandleFunc("GET /api/files", fileHandler.List)
