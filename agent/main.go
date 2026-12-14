@@ -55,6 +55,7 @@ func main() {
 
 	dockerClient := NewDockerClient(cfg.DockerSock)
 	fileHandler := NewFileHandler(cfg.RootDir)
+	uploadManager := NewUploadManager(fileHandler)
 	dockerHandler := NewDockerHandler(dockerClient)
 	statsHandler := NewStatsHandler(cfg.RootDir, dockerClient)
 	composeHandler := NewComposeHandler(fileHandler)
@@ -87,7 +88,16 @@ func main() {
 	mux.HandleFunc("POST /api/files/upload", fileHandler.Upload)
 	mux.HandleFunc("POST /api/files/mkdir", fileHandler.Mkdir)
 	mux.HandleFunc("POST /api/files/rename", fileHandler.Rename)
+	mux.HandleFunc("POST /api/files/copy", fileHandler.Copy)
+	mux.HandleFunc("POST /api/files/move", fileHandler.Move)
+	mux.HandleFunc("POST /api/files/delete", fileHandler.DeleteBatch)
 	mux.HandleFunc("DELETE /api/files", fileHandler.Delete)
+
+	// Resumable Chunked Upload API
+	mux.HandleFunc("POST /api/files/uploads/init", uploadManager.Init)
+	mux.HandleFunc("PUT /api/files/uploads/{id}/chunk", uploadManager.Chunk)
+	mux.HandleFunc("POST /api/files/uploads/{id}/complete", uploadManager.Complete)
+	mux.HandleFunc("DELETE /api/files/uploads/{id}", uploadManager.Abort)
 
 	// Docker Management API
 	mux.HandleFunc("GET /api/docker/containers", dockerHandler.ListContainers)

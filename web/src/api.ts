@@ -60,6 +60,15 @@ export interface ContainerStatSummary {
 }
 
 export type ComposeAction = 'up' | 'pull-up' | 'restart' | 'down';
+export type ConflictPolicy = 'rename' | 'overwrite' | 'skip';
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -72,9 +81,9 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
       const data = await res.json();
       if (data.error) msg = data.error;
     } catch {
-      // ignore
+      // ignore non-json error body
     }
-    throw new Error(msg);
+    throw new ApiError(res.status, msg);
   }
   return res.json();
 }
@@ -103,9 +112,10 @@ export const api = {
     req<{ deleted: string }>(`/api/nodes/${id}`, { method: 'DELETE' }),
 
   // Files (proxied)
-  listFiles: (nodeId: string, path: string) =>
+  listFiles: (nodeId: string, path: string, signal?: AbortSignal) =>
     req<{ path: string; entries: FileEntry[] }>(
-      `/api/nodes/${nodeId}/proxy/files?path=${encodeURIComponent(path)}`
+      `/api/nodes/${nodeId}/proxy/files?path=${encodeURIComponent(path)}`,
+      { signal }
     ),
   readFile: (nodeId: string, path: string) =>
     req<{ path: string; size: number; content: string }>(
@@ -122,29 +132,115 @@ export const api = {
     ),
   downloadUrl: (nodeId: string, path: string) =>
     `/api/nodes/${nodeId}/proxy/files/download?path=${encodeURIComponent(path)}`,
-  uploadFiles: async (nodeId: string, path: string, files: FileList) => {
-    const form = new FormData();
-    Array.from(files).forEach((f) => form.append('file', f));
-    return req<{ uploaded: string[] }>(
-      `/api/nodes/${nodeId}/proxy/files/upload?path=${encodeURIComponent(path)}`,
-      { method: 'POST', body: form }
-    );
-  },
   mkdir: (nodeId: string, path: string) =>
     req<{ path: string }>(`/api/nodes/${nodeId}/proxy/files/mkdir`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path }),
     }),
-  renameFile: (nodeId: string, from: string, to: string) =>
+  renameFile: (
+    nodeId: string,
+    from: string,
+    to: string,
+    conflict: ConflictPolicy = 'rename'
+  ) =>
     req<{ path: string }>(`/api/nodes/${nodeId}/proxy/files/rename`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from, to }),
+      body: JSON.stringify({ from, to, conflict }),
+    }),
+  copyFiles: (
+    nodeId: string,
+    sources: string[],
+    destDir: string,
+    conflict: ConflictPolicy = 'rename'
+  ) =>
+    req<{ paths: string[] }>(`/api/nodes/${nodeId}/proxy/files/copy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sources, destDir, conflict }),
+    }),
+  moveFiles: (
+    nodeId: string,
+    sources: string[],
+    destDir: string,
+    conflict: ConflictPolicy = 'rename'
+  ) =>
+    req<{ paths: string[] }>(`/api/nodes/${nodeId}/proxy/files/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sources, destDir, conflict }),
     }),
   deleteFile: (nodeId: string, path: string) =>
     req<{ deleted: string }>(
       `/api/nodes/${nodeId}/proxy/files?path=${encodeURIComponent(path)}`,
+      { method: 'DELETE' }
+    ),
+  deleteFilesBatch: (nodeId: string, paths: string[]) =>
+    req<{ deleted: string[] }>(`/api/nodes/${nodeId}/proxy/files/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths }),
+    }),
+
+  // Resumable Chunked Upload API
+  initChunkUpload: (
+    nodeId: string,
+    payload: {
+      targetDir: string;
+      relativePath: string;
+      fileName: string;
+      totalSize: number;
+      conflict: ConflictPolicy;
+    },
+    signal?: AbortSignal
+  ) =>
+    req<{
+      uploadId?: string;
+      chunkSize?: number;
+      offset?: number;
+      skipped?: boolean;
+      path?: string;
+    }>(`/api/nodes/${nodeId}/proxy/files/uploads/init`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }),
+
+  uploadChunk: (
+    nodeId: string,
+    uploadId: string,
+    offset: number,
+    chunk: Blob,
+    signal?: AbortSignal
+  ) =>
+    req<{ uploadId: string; received: number; written: number }>(
+      `/api/nodes/${nodeId}/proxy/files/uploads/${encodeURIComponent(uploadId)}/chunk?offset=${offset}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: chunk,
+        signal,
+      }
+    ),
+
+  completeChunkUpload: (
+    nodeId: string,
+    uploadId: string,
+    signal?: AbortSignal
+  ) =>
+    req<{ completed?: boolean; skipped?: boolean; path: string; size?: number }>(
+      `/api/nodes/${nodeId}/proxy/files/uploads/${encodeURIComponent(uploadId)}/complete`,
+      {
+        method: 'POST',
+        signal,
+      }
+    ),
+
+  abortChunkUpload: (nodeId: string, uploadId: string) =>
+    req<{ aborted: string }>(
+      `/api/nodes/${nodeId}/proxy/files/uploads/${encodeURIComponent(uploadId)}`,
       { method: 'DELETE' }
     ),
 
@@ -224,9 +320,9 @@ export const api = {
 };
 
 export function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
+  if (bytes <= 0) return '0 B';
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
   return `${(bytes / Math.pow(k, i)).toFixed(i === 0 ? 0 : 1)} ${sizes[i]}`;
 }
