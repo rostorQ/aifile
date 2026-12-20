@@ -80,7 +80,7 @@ interface ToastState {
   undoTrashIds?: string[];
 }
 
-const ROW_HEIGHT = 52;
+const ROW_HEIGHT = 58;
 const OVERSCAN = 8;
 
 export const FileBrowser: React.FC<Props> = ({
@@ -854,9 +854,9 @@ export const FileBrowser: React.FC<Props> = ({
       />
 
       {/* Top Toolbar (Agy Hub clean white bar) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 md:px-4 py-2.5 border-b border-slate-100 bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 md:px-5 py-3 border-b border-slate-100 bg-white">
         {/* Breadcrumbs */}
-        <div className="flex items-center gap-0.5 text-xs md:text-sm overflow-x-auto min-w-0">
+        <div className="flex items-center gap-0.5 text-sm md:text-[15px] overflow-x-auto min-w-0">
           <button
             onClick={() => void loadDir('/')}
             onDragOver={(e) => {
@@ -922,32 +922,32 @@ export const FileBrowser: React.FC<Props> = ({
         <div className="flex items-center gap-1.5">
           {/* Search + Recursive toggle */}
           <div className="relative flex items-center">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
             <input
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder={recursiveSearch ? '하위 폴더 검색 (.ext)' : '파일 검색...'}
-              className="w-32 sm:w-44 pl-8 pr-12 py-1.5 text-xs rounded-xl bg-slate-50 border border-slate-200 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-slate-400"
+              className="w-36 sm:w-52 pl-9 pr-12 py-2 text-sm rounded-xl bg-slate-50 border border-slate-200 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-slate-400"
             />
             {searchInput && (
               <button
                 onClick={() => setSearchInput('')}
-                className="absolute right-7 text-slate-400 hover:text-slate-600"
+                className="absolute right-8 text-slate-400 hover:text-slate-600"
               >
-                <X className="w-3 h-3" />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
             <button
               onClick={() => setRecursiveSearch((r) => !r)}
-              className={`absolute right-1.5 p-1 rounded-md ${
+              className={`absolute right-1.5 p-1.5 rounded-md ${
                 recursiveSearch
                   ? 'bg-blue-50 text-blue-600'
                   : 'text-slate-400 hover:text-slate-700'
               }`}
               title="하위 폴더 재귀 검색 켜기/끄기"
             >
-              <FolderSearch className="w-3.5 h-3.5" />
+              <FolderSearch className="w-4 h-4" />
             </button>
           </div>
 
@@ -955,15 +955,15 @@ export const FileBrowser: React.FC<Props> = ({
           <div ref={newMenuRef} className="relative">
             <button
               onClick={() => setShowNewMenu((s) => !s)}
-              className="flex items-center gap-1 px-3 py-1.5 text-xs rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium shadow-2xs"
+              className="flex items-center gap-1.5 px-3.5 py-2 text-sm rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium shadow-2xs"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">올리기 / 만들기</span>
-              <ChevronDown className="w-3 h-3" />
+              <ChevronDown className="w-3.5 h-3.5" />
             </button>
 
             {showNewMenu && (
-              <div className="absolute right-0 mt-1.5 z-40 w-52 py-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl text-xs">
+              <div className="absolute right-0 mt-1.5 z-40 w-56 py-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl text-sm">
                 <button
                   onClick={() => {
                     setShowNewMenu(false);
@@ -1169,7 +1169,7 @@ export const FileBrowser: React.FC<Props> = ({
 
       {/* Column Header (List view only) */}
       {viewMode === 'list' && (
-        <div className="grid grid-cols-[1fr_48px] md:grid-cols-[1fr_100px_160px_124px] items-center px-4 py-2 text-[11px] font-semibold text-slate-400 bg-slate-50/70 border-b border-slate-100">
+        <div className="grid grid-cols-[1fr_48px] md:grid-cols-[1fr_110px_180px_132px] items-center px-4 md:px-5 py-2.5 text-xs font-semibold text-slate-500 bg-slate-50/70 border-b border-slate-100">
           <button
             onClick={() => toggleSort('name')}
             className="flex items-center gap-1 text-left hover:text-slate-700"
@@ -1432,7 +1432,7 @@ export const FileBrowser: React.FC<Props> = ({
                     }
                     setContextMenu({ x: e.clientX, y: e.clientY, entry });
                   }}
-                  className={`grid grid-cols-[1fr_48px] md:grid-cols-[1fr_100px_160px_124px] items-center px-3 md:px-4 border-b border-slate-100 text-sm transition-colors group ${
+                  className={`grid grid-cols-[1fr_48px] md:grid-cols-[1fr_110px_180px_132px] items-center px-3 md:px-5 border-b border-slate-100 text-[15px] transition-colors group ${
                     isDropTarget
                       ? 'bg-blue-50 ring-1 ring-inset ring-blue-400 text-slate-900'
                       : isSelected
@@ -1441,7 +1441,7 @@ export const FileBrowser: React.FC<Props> = ({
                   } ${isCut ? 'opacity-45' : ''}`}
                 >
                   {/* Name / Mobile 2-line metadata / Inline Rename */}
-                  <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                  <div className="flex items-center gap-3 min-w-0 pr-2">
                     {selectMode && (
                       <button
                         onClick={(e) => {
@@ -1457,7 +1457,7 @@ export const FileBrowser: React.FC<Props> = ({
                         )}
                       </button>
                     )}
-                    <FileTypeIcon name={entry.name} isDir={entry.isDir} />
+                    <FileTypeIcon name={entry.name} isDir={entry.isDir} className="w-5 h-5" />
                     {isRenaming ? (
                       <input
                         ref={renameInputRef}
@@ -1470,19 +1470,19 @@ export const FileBrowser: React.FC<Props> = ({
                           else if (e.key === 'Escape') setRenamingPath(null);
                         }}
                         onClick={(e) => e.stopPropagation()}
-                        className="flex-1 min-w-0 px-2 py-0.5 text-sm bg-white border border-blue-500 rounded-lg text-slate-900 focus:outline-none"
+                        className="flex-1 min-w-0 px-2.5 py-1 text-[15px] bg-white border border-blue-500 rounded-lg text-slate-900 focus:outline-none"
                       />
                     ) : (
                       <div className="min-w-0">
                         <div className="truncate font-medium" title={entry.name}>
                           {entry.name}
                         </div>
-                        <div className="text-[11px] text-slate-400 truncate md:hidden">
+                        <div className="text-xs text-slate-400 truncate md:hidden">
                           {entry.isDir ? '폴더' : formatBytes(entry.size)} ·{' '}
                           {new Date(entry.modTime).toLocaleDateString()}
                         </div>
                         {recursiveSearch && searchQuery && (
-                          <div className="hidden md:block text-[10px] text-slate-400 truncate">
+                          <div className="hidden md:block text-xs text-slate-400 truncate">
                             {entry.path}
                           </div>
                         )}
@@ -1491,12 +1491,12 @@ export const FileBrowser: React.FC<Props> = ({
                   </div>
 
                   {/* Size (Desktop) */}
-                  <div className="hidden md:block font-mono text-xs text-slate-500">
+                  <div className="hidden md:block font-mono text-sm text-slate-500">
                     {entry.isDir ? '-' : formatBytes(entry.size)}
                   </div>
 
                   {/* ModTime (Desktop) */}
-                  <div className="hidden md:block text-xs text-slate-400 truncate">
+                  <div className="hidden md:block text-sm text-slate-400 truncate">
                     {new Date(entry.modTime).toLocaleString()}
                   </div>
 
@@ -1638,10 +1638,10 @@ export const FileBrowser: React.FC<Props> = ({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-slate-800 truncate" title={entry.name}>
+                    <div className="text-sm font-medium text-slate-800 truncate" title={entry.name}>
                       {entry.name}
                     </div>
-                    <div className="text-[10px] text-slate-400 font-mono">
+                    <div className="text-xs text-slate-400 font-mono">
                       {entry.isDir ? '폴더' : formatBytes(entry.size)}
                     </div>
                   </div>
