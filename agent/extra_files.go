@@ -168,18 +168,38 @@ func (h *FileHandler) Thumb(w http.ResponseWriter, r *http.Request) {
 }
 
 // DownloadZip streams one or more files/folders directly as a ZIP archive without buffering to disk.
+// Supports both GET (?path=/dir&name=dir.zip) and POST (JSON {paths, name}).
 func (h *FileHandler) DownloadZip(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Paths []string `json:"paths"`
-		Name  string   `json:"name"`
+	var paths []string
+	var zipName string
+
+	if r.Method == http.MethodGet {
+		if p := strings.TrimSpace(r.URL.Query().Get("path")); p != "" {
+			paths = []string{p}
+		} else if multi := r.URL.Query()["paths"]; len(multi) > 0 {
+			paths = multi
+		}
+		zipName = strings.TrimSpace(r.URL.Query().Get("name"))
+	} else {
+		var body struct {
+			Paths []string `json:"paths"`
+			Name  string   `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json body")
+			return
+		}
+		paths = body.Paths
+		zipName = strings.TrimSpace(body.Name)
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Paths) == 0 {
-		writeError(w, http.StatusBadRequest, "paths array is required")
+
+	if len(paths) == 0 {
+		writeError(w, http.StatusBadRequest, "path or paths is required")
 		return
 	}
 
-	resolved := make([]string, 0, len(body.Paths))
-	for _, p := range body.Paths {
+	resolved := make([]string, 0, len(paths))
+	for _, p := range paths {
 		full, _, err := h.resolvePath(p)
 		if err != nil || full == h.root {
 			writeError(w, http.StatusBadRequest, "invalid path: "+p)
@@ -192,7 +212,6 @@ func (h *FileHandler) DownloadZip(w http.ResponseWriter, r *http.Request) {
 		resolved = append(resolved, full)
 	}
 
-	zipName := strings.TrimSpace(body.Name)
 	if zipName == "" {
 		if len(resolved) == 1 {
 			zipName = filepath.Base(resolved[0]) + ".zip"

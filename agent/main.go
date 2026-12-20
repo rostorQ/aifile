@@ -91,6 +91,7 @@ func main() {
 	mux.HandleFunc("GET /api/files/download", fileHandler.Download)
 	mux.HandleFunc("GET /api/files/preview", fileHandler.Preview)
 	mux.HandleFunc("GET /api/files/thumb", fileHandler.Thumb)
+	mux.HandleFunc("GET /api/files/download-zip", fileHandler.DownloadZip)
 	mux.HandleFunc("POST /api/files/download-zip", fileHandler.DownloadZip)
 	mux.HandleFunc("GET /api/files/search", fileHandler.Search)
 	mux.HandleFunc("POST /api/files/upload", fileHandler.Upload)

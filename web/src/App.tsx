@@ -5,7 +5,6 @@ import {
   Lock,
   LogOut,
   Menu,
-  Pin,
   Plus,
   RefreshCw,
   Server,
@@ -28,33 +27,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'files' | 'docker'>('files');
   const [showAddModal, setShowAddModal] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [navigatePath, setNavigatePath] = useState<string | null>(null);
-  const [pinnedPaths, setPinnedPaths] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('dockfile_pins');
-      if (saved) return JSON.parse(saved) as string[];
-    } catch {
-      // ignore
-    }
-    return ['/shared/work1', '/shared/work2', '/shared/work3'];
-  });
-
-  const addPinPath = (path: string) => {
-    setPinnedPaths((prev) => {
-      if (prev.includes(path)) return prev;
-      const next = [...prev, path];
-      localStorage.setItem('dockfile_pins', JSON.stringify(next));
-      return next;
-    });
-  };
-
-  const removePinPath = (path: string) => {
-    setPinnedPaths((prev) => {
-      const next = prev.filter((p) => p !== path);
-      localStorage.setItem('dockfile_pins', JSON.stringify(next));
-      return next;
-    });
-  };
 
   // Add node form
   const [nodeName, setNodeName] = useState('');
@@ -293,41 +265,6 @@ export default function App() {
               우측 상단 <b>+ 추가</b>로 OCI 에이전트를 연결하세요.
             </div>
           )}
-
-          {/* Pinned / Shared Quick Access Folders */}
-          {selectedNode && pinnedPaths.length > 0 && (
-            <div className="pt-4 mt-3 border-t border-slate-800/80 space-y-1">
-              <div className="px-2 py-1 text-xs font-semibold uppercase text-slate-500">
-                빠른 이동 / 공유폴더
-              </div>
-              {pinnedPaths.map((p) => (
-                <div
-                  key={p}
-                  onClick={() => {
-                    setActiveTab('files');
-                    setNavigatePath(p);
-                    setMobileMenuOpen(false);
-                  }}
-                  className="group flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-slate-800/70 text-slate-300 cursor-pointer text-xs"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span className="truncate font-mono">{p}</span>
-                  </div>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removePinPath(p);
-                    }}
-                    className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-500 hover:text-red-400"
-                    title="고정 해제"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
 
         <div className="p-3 border-t border-slate-800">
@@ -402,13 +339,7 @@ export default function App() {
 
             <div className="flex-1 min-h-0">
               {activeTab === 'files' ? (
-                <FileBrowser
-                  nodeId={selectedNode.id}
-                  nodes={nodes}
-                  navigatePath={navigatePath}
-                  onNavigated={() => setNavigatePath(null)}
-                  onPinPath={addPinPath}
-                />
+                <FileBrowser nodeId={selectedNode.id} nodes={nodes} />
               ) : (
                 <DockerManager nodeId={selectedNode.id} />
               )}

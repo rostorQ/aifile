@@ -145,6 +145,8 @@ export const api = {
     `/api/nodes/${nodeId}/proxy/files/preview?path=${encodeURIComponent(path)}`,
   thumbUrl: (nodeId: string, path: string, width = 320) =>
     `/api/nodes/${nodeId}/proxy/files/thumb?path=${encodeURIComponent(path)}&w=${width}`,
+  downloadZipUrl: (nodeId: string, path: string, name?: string) =>
+    `/api/nodes/${nodeId}/proxy/files/download-zip?path=${encodeURIComponent(path)}${name ? `&name=${encodeURIComponent(name)}` : ''}`,
   downloadZip: async (nodeId: string, paths: string[], name?: string) => {
     const res = await fetch(`/api/nodes/${nodeId}/proxy/files/download-zip`, {
       method: 'POST',
@@ -153,6 +155,12 @@ export const api = {
       body: JSON.stringify({ paths, name }),
     });
     if (!res.ok) {
+      if (res.status === 404) {
+        throw new ApiError(
+          404,
+          '이 서버의 dockfile-agent가 구버전입니다. Dockge에서 업데이트해 주세요.'
+        );
+      }
       let msg = `HTTP ${res.status}`;
       try {
         const d = await res.json();

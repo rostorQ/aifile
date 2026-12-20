@@ -20,7 +20,6 @@ import {
   LayoutGrid,
   List,
   MoreVertical,
-  Pin,
   Plus,
   RefreshCw,
   Rocket,
@@ -62,9 +61,6 @@ import {
 interface Props {
   nodeId: string;
   nodes: NodeStatus[];
-  navigatePath?: string | null;
-  onNavigated?: () => void;
-  onPinPath?: (path: string) => void;
 }
 
 type SortField = 'name' | 'size' | 'modTime';
@@ -89,9 +85,6 @@ const OVERSCAN = 8;
 export const FileBrowser: React.FC<Props> = ({
   nodeId,
   nodes,
-  navigatePath,
-  onNavigated,
-  onPinPath,
 }) => {
   const [currentPath, setCurrentPath] = useState('/');
   const [entries, setEntries] = useState<FileEntry[]>([]);
@@ -265,17 +258,6 @@ export const FileBrowser: React.FC<Props> = ({
       searchAbortRef.current?.abort();
     };
   }, [nodeId, loadDir]);
-
-  // Navigate when sidebar pinned path clicked
-  useEffect(() => {
-    if (navigatePath) {
-      setSearchInput('');
-      setSearchQuery('');
-      setSearchResults(null);
-      void loadDir(navigatePath);
-      onNavigated?.();
-    }
-  }, [navigatePath, loadDir, onNavigated]);
 
   // Recursive backend search when enabled
   useEffect(() => {
@@ -931,18 +913,6 @@ export const FileBrowser: React.FC<Props> = ({
               </React.Fragment>
             );
           })}
-          {onPinPath && currentPath !== '/' && (
-            <button
-              onClick={() => {
-                onPinPath(currentPath);
-                showToast(`'${currentPath}' 경로를 사이드바에 고정했습니다.`);
-              }}
-              className="p-1 ml-1 rounded hover:bg-slate-800 text-slate-500 hover:text-amber-400 shrink-0"
-              title="현재 폴더 사이드바 즐겨찾기 고정"
-            >
-              <Pin className="w-3.5 h-3.5" />
-            </button>
-          )}
         </div>
 
         {/* Right Controls */}
