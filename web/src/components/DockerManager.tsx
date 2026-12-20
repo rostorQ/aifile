@@ -254,6 +254,110 @@ export const DockerManager: React.FC<Props> = ({ nodeId }) => {
     }
   };
 
+  const renderMobileContainerCard = (c: DockerContainer) => {
+    const name = c.Names?.[0]?.replace(/^\//, '') || c.Id.slice(0, 12);
+    const isRunning = c.State === 'running';
+    const cStat = statsMap[c.Id];
+
+    return (
+      <div key={c.Id} className="p-3.5 bg-white space-y-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="font-semibold text-[15px] text-slate-900 truncate">{name}</div>
+            <div className="text-xs font-mono text-slate-400 truncate mt-0.5">{c.Image}</div>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold shrink-0 ${
+              isRunning
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                : 'bg-slate-100 text-slate-500 border border-slate-200'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isRunning ? 'bg-emerald-500' : 'bg-slate-400'
+              }`}
+            />
+            {c.State}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between text-xs text-slate-500">
+          <span className="truncate">{c.Status}</span>
+          {isRunning && cStat && (
+            <span className="font-mono shrink-0 ml-2">
+              <b className="text-blue-600">CPU {cStat.cpuPercent.toFixed(0)}%</b> ·{' '}
+              <b className="text-purple-600">{formatBytes(cStat.memUsage)}</b>
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-5 gap-1.5 pt-1">
+          {!isRunning ? (
+            <button
+              disabled={busyId === c.Id}
+              onClick={() => handleAction(c, 'start')}
+              className="h-9 flex items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-200/70 disabled:opacity-40"
+              aria-label="시작"
+            >
+              <Play className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              disabled={busyId === c.Id}
+              onClick={() => handleAction(c, 'stop')}
+              className="h-9 flex items-center justify-center rounded-xl bg-amber-50 text-amber-600 border border-amber-200/70 disabled:opacity-40"
+              aria-label="중지"
+            >
+              <Square className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            disabled={busyId === c.Id}
+            onClick={() => handleAction(c, 'restart')}
+            className="h-9 flex items-center justify-center rounded-xl bg-slate-50 text-blue-600 border border-slate-200/80 disabled:opacity-40"
+            aria-label="재시작"
+          >
+            <RotateCw className="w-4 h-4" />
+          </button>
+          <button
+            disabled={busyId === c.Id || updating}
+            onClick={() => void handleUpdateContainer(c)}
+            className="h-9 flex items-center justify-center rounded-xl bg-purple-50 text-purple-600 border border-purple-200/70 disabled:opacity-40"
+            aria-label="업데이트"
+          >
+            <ArrowUpCircle className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => setLogTarget({ id: c.Id, name })}
+            className="h-9 flex items-center justify-center rounded-xl bg-slate-50 text-slate-600 border border-slate-200/80"
+            aria-label="로그"
+          >
+            <FileText className="w-4 h-4" />
+          </button>
+          {isRunning ? (
+            <button
+              onClick={() => setTermTarget({ id: c.Id, name })}
+              className="h-9 flex items-center justify-center rounded-xl bg-cyan-50 text-cyan-700 border border-cyan-200/70"
+              aria-label="터미널"
+            >
+              <Terminal className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              disabled={busyId === c.Id}
+              onClick={() => handleRemoveContainer(c)}
+              className="h-9 flex items-center justify-center rounded-xl bg-red-50 text-red-500 border border-red-200/70 disabled:opacity-40"
+              aria-label="삭제"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const renderContainerRow = (c: DockerContainer) => {
     const name = c.Names?.[0]?.replace(/^\//, '') || c.Id.slice(0, 12);
     const isRunning = c.State === 'running';
@@ -500,13 +604,20 @@ export const DockerManager: React.FC<Props> = ({ nodeId }) => {
                     </div>
 
                     {!isCollapsed && (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-sm text-left">
-                          <tbody className="divide-y divide-slate-100">
-                            {group.items.map(renderContainerRow)}
-                          </tbody>
-                        </table>
-                      </div>
+                      <>
+                        {/* Mobile Cards */}
+                        <div className="md:hidden divide-y divide-slate-100">
+                          {group.items.map(renderMobileContainerCard)}
+                        </div>
+                        {/* Desktop Table */}
+                        <div className="hidden md:block overflow-x-auto">
+                          <table className="w-full text-sm text-left">
+                            <tbody className="divide-y divide-slate-100">
+                              {group.items.map(renderContainerRow)}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
                     )}
                   </div>
                 );
@@ -518,28 +629,38 @@ export const DockerManager: React.FC<Props> = ({ nodeId }) => {
               )}
             </div>
           ) : (
-            <table className="w-full text-sm text-left bg-white">
-              <thead className="text-[11px] font-semibold text-slate-400 bg-slate-50/80 border-b border-slate-100 sticky top-0">
-                <tr>
-                  <th className="px-5 py-2.5">컨테이너</th>
-                  <th className="px-4 py-2.5">상태</th>
-                  <th className="px-4 py-2.5 hidden sm:table-cell">CPU / RAM</th>
-                  <th className="px-4 py-2.5 hidden lg:table-cell">이미지</th>
-                  <th className="px-4 py-2.5 hidden md:table-cell">포트</th>
-                  <th className="px-4 py-2.5 text-right">제어</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {containers.map(renderContainerRow)}
+            <>
+              <div className="md:hidden divide-y divide-slate-100 bg-white">
+                {containers.map(renderMobileContainerCard)}
                 {!loading && containers.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="px-5 py-12 text-center text-slate-400">
-                      컨테이너가 없습니다.
-                    </td>
-                  </tr>
+                  <div className="px-5 py-12 text-center text-slate-400 text-sm">
+                    컨테이너가 없습니다.
+                  </div>
                 )}
-              </tbody>
-            </table>
+              </div>
+              <table className="hidden md:table w-full text-sm text-left bg-white">
+                <thead className="text-[11px] font-semibold text-slate-400 bg-slate-50/80 border-b border-slate-100 sticky top-0">
+                  <tr>
+                    <th className="px-5 py-2.5">컨테이너</th>
+                    <th className="px-4 py-2.5">상태</th>
+                    <th className="px-4 py-2.5 hidden sm:table-cell">CPU / RAM</th>
+                    <th className="px-4 py-2.5 hidden lg:table-cell">이미지</th>
+                    <th className="px-4 py-2.5 hidden md:table-cell">포트</th>
+                    <th className="px-4 py-2.5 text-right">제어</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {containers.map(renderContainerRow)}
+                  {!loading && containers.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-5 py-12 text-center text-slate-400">
+                        컨테이너가 없습니다.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </>
           )}
         </div>
       ) : (

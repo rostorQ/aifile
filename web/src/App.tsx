@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ChevronDown,
   Container,
+  Download,
   FolderOpen,
   Lock,
   Plus,
@@ -25,12 +27,40 @@ export default function App() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'files' | 'docker'>('files');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [mobileServerSheet, setMobileServerSheet] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<
+    (Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }) | null
+  >(null);
 
   // Add node form
   const [nodeName, setNodeName] = useState('');
   const [nodeUrl, setNodeUrl] = useState('');
   const [nodeToken, setNodeToken] = useState('');
   const [adding, setAdding] = useState(false);
+
+  // Capture PWA beforeinstallprompt event
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(
+        e as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
+      );
+    };
+    const onInstalled = () => setInstallPrompt(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  };
 
   const loadNodes = async () => {
     try {
@@ -120,9 +150,11 @@ export default function App() {
           className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5"
         >
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-lg shadow-sm">
-              D
-            </div>
+            <img
+              src="/favicon.svg"
+              alt="DockFile Hub"
+              className="w-11 h-11 rounded-xl shadow-sm shrink-0"
+            />
             <div>
               <h1 className="text-lg font-bold text-slate-900">DockFile Hub</h1>
               <p className="text-sm text-slate-500">Multi-Server File & Docker Manager</p>
@@ -166,16 +198,65 @@ export default function App() {
 
   return (
     <div className="h-[100dvh] flex flex-col bg-slate-50 text-slate-900 overflow-hidden">
-      {/* Unified Top Navigation Bar (No Left Sidebar) */}
-      <header className="bg-white border-b border-slate-200/90 px-3 md:px-6 py-2.5 shrink-0">
+      {/* ===== MOBILE SLIM HEADER (1-line native app bar) ===== */}
+      <header className="md:hidden bg-white border-b border-slate-200/90 px-3 h-14 flex items-center justify-between gap-2 shrink-0">
+        <button
+          onClick={() => setMobileServerSheet(true)}
+          className="flex items-center gap-2 min-w-0 py-1.5 px-2 -ml-1 rounded-xl active:bg-slate-100"
+        >
+          <img src="/favicon.svg" alt="DockFile" className="w-7 h-7 rounded-lg shrink-0" />
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                selectedNode?.online ? 'bg-emerald-500' : 'bg-red-400'
+              }`}
+            />
+            <span className="font-bold text-[15px] text-slate-900 truncate">
+              {selectedNode ? selectedNode.name : '서버 선택'}
+            </span>
+            <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+          </div>
+        </button>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {installPrompt && (
+            <button
+              onClick={() => void handleInstallPwa()}
+              className="p-2 rounded-xl bg-blue-600 text-white active:bg-blue-700"
+              aria-label="앱 설치"
+            >
+              <Download className="w-4 h-4" />
+            </button>
+          )}
+          <button
+            onClick={loadNodes}
+            className="w-10 h-10 flex items-center justify-center rounded-xl text-slate-500 active:bg-slate-100"
+            aria-label="새로고침"
+          >
+            <RefreshCw className="w-4 h-4" />
+          </button>
+          <button
+            onClick={handleLogout}
+            className="w-10 h-10 flex items-center justify-center rounded-xl text-slate-500 active:bg-slate-100"
+            aria-label="화면 잠금"
+          >
+            <Lock className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* ===== DESKTOP UNIFIED TOP HEADER ===== */}
+      <header className="hidden md:block bg-white border-b border-slate-200/90 px-6 py-2.5 shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           {/* Left: Brand + Server Pills */}
-          <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-wrap">
+          <div className="flex items-center gap-3 min-w-0 flex-wrap">
             <div className="flex items-center gap-2 shrink-0 pr-1">
-              <div className="w-8 h-8 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-sm">
-                D
-              </div>
-              <span className="font-bold text-base tracking-tight text-slate-900 hidden sm:inline">
+              <img
+                src="/favicon.svg"
+                alt="DockFile Hub"
+                className="w-8 h-8 rounded-xl shrink-0"
+              />
+              <span className="font-bold text-base tracking-tight text-slate-900">
                 DockFile Hub
               </span>
               <span
@@ -194,9 +275,8 @@ export default function App() {
               </span>
             </div>
 
-            <div className="h-5 w-px bg-slate-200 hidden sm:block" />
+            <div className="h-5 w-px bg-slate-200" />
 
-            {/* Server Switcher Pills */}
             <div className="flex items-center gap-1.5 overflow-x-auto max-w-full py-0.5">
               {nodes.map((node) => {
                 const active = node.id === selectedNodeId;
@@ -224,7 +304,7 @@ export default function App() {
                       className={`p-0.5 rounded transition-opacity ${
                         active
                           ? 'text-slate-400 hover:text-red-300 opacity-70 hover:opacity-100'
-                          : 'text-slate-400 hover:text-red-500 md:opacity-0 md:group-hover:opacity-100'
+                          : 'text-slate-400 hover:text-red-500 opacity-0 group-hover:opacity-100'
                       }`}
                       title="서버 제거"
                     >
@@ -240,12 +320,12 @@ export default function App() {
                 title="서버 추가"
               >
                 <Plus className="w-4 h-4" />
-                <span className="hidden md:inline">서버 추가</span>
+                <span>서버 추가</span>
               </button>
             </div>
           </div>
 
-          {/* Right: Files / Docker Switcher + Refresh + Lock */}
+          {/* Right: Files / Docker Switcher + Install + Refresh + Lock */}
           <div className="flex items-center gap-2 ml-auto">
             {selectedNode && (
               <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/70">
@@ -274,6 +354,17 @@ export default function App() {
               </div>
             )}
 
+            {installPrompt && (
+              <button
+                onClick={() => void handleInstallPwa()}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-sm font-medium text-white shadow-2xs transition-colors"
+                title="홈 화면에 앱으로 설치"
+              >
+                <Download className="w-4 h-4" />
+                <span>앱 설치</span>
+              </button>
+            )}
+
             <button
               onClick={loadNodes}
               className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-800 transition-colors"
@@ -294,18 +385,18 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Full-Width Content Canvas */}
+      {/* Main Content Canvas */}
       <main className="flex-1 flex flex-col min-h-0">
         {selectedNode ? (
           <>
             {selectedNode.online && (
-              <div className="pt-2.5">
+              <div className="md:pt-2.5">
                 <HostStatsBar nodeId={selectedNode.id} />
               </div>
             )}
 
-            <div className="flex-1 min-h-0 px-2 md:px-6 pb-3 md:pb-5 pt-2">
-              <div className="h-full bg-white border border-slate-200/90 rounded-2xl shadow-sm overflow-hidden flex flex-col">
+            <div className="flex-1 min-h-0 md:px-6 md:pb-5 md:pt-2">
+              <div className="h-full bg-white md:border md:border-slate-200/90 md:rounded-2xl md:shadow-sm overflow-hidden flex flex-col">
                 {!selectedNode.online ? (
                   <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3.5">
                     <div className="w-14 h-14 rounded-2xl bg-red-50 text-red-500 flex items-center justify-center">
@@ -352,6 +443,115 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* ===== MOBILE BOTTOM TAB BAR (Native App Navigation) ===== */}
+      {selectedNode && (
+        <nav className="md:hidden bg-white border-t border-slate-200/90 grid grid-cols-2 shrink-0 pb-[env(safe-area-inset-bottom)]">
+          <button
+            onClick={() => setActiveTab('files')}
+            className={`h-14 flex flex-col items-center justify-center gap-0.5 text-xs font-semibold transition-colors ${
+              activeTab === 'files' ? 'text-slate-900' : 'text-slate-400'
+            }`}
+          >
+            <FolderOpen
+              className={`w-5 h-5 ${activeTab === 'files' ? 'text-blue-600' : 'text-slate-400'}`}
+            />
+            <span>파일함</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('docker')}
+            className={`h-14 flex flex-col items-center justify-center gap-0.5 text-xs font-semibold transition-colors ${
+              activeTab === 'docker' ? 'text-slate-900' : 'text-slate-400'
+            }`}
+          >
+            <Container
+              className={`w-5 h-5 ${activeTab === 'docker' ? 'text-blue-600' : 'text-slate-400'}`}
+            />
+            <span>도커 관리</span>
+          </button>
+        </nav>
+      )}
+
+      {/* ===== MOBILE SERVER PICKER BOTTOM SHEET ===== */}
+      {mobileServerSheet && (
+        <div
+          onClick={() => setMobileServerSheet(false)}
+          className="md:hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-end"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full bg-white rounded-t-2xl border-t border-slate-200 shadow-2xl pb-[env(safe-area-inset-bottom)] max-h-[75dvh] flex flex-col"
+          >
+            <div className="flex justify-center pt-2.5 pb-1">
+              <div className="w-10 h-1 rounded-full bg-slate-200" />
+            </div>
+            <div className="px-5 py-2.5 border-b border-slate-100 flex items-center justify-between">
+              <span className="font-bold text-base text-slate-900">
+                OCI 서버 선택 ({onlineCount}/{nodes.length})
+              </span>
+              <button
+                onClick={() => {
+                  setMobileServerSheet(false);
+                  setShowAddModal(true);
+                }}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>서버 추가</span>
+              </button>
+            </div>
+            <div className="overflow-y-auto p-3 space-y-1.5">
+              {nodes.map((node) => {
+                const active = node.id === selectedNodeId;
+                return (
+                  <div
+                    key={node.id}
+                    onClick={() => {
+                      setSelectedNodeId(node.id);
+                      setMobileServerSheet(false);
+                    }}
+                    className={`flex items-center justify-between px-4 py-3 rounded-2xl border transition-colors ${
+                      active
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-800 border-slate-200/80 active:bg-slate-100'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                            node.online ? 'bg-emerald-400' : 'bg-red-400'
+                          }`}
+                        />
+                        <span className="font-semibold text-[15px] truncate">{node.name}</span>
+                      </div>
+                      <div
+                        className={`text-xs font-mono truncate mt-0.5 pl-4 ${
+                          active ? 'text-slate-300' : 'text-slate-400'
+                        }`}
+                      >
+                        {node.url}
+                      </div>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteNode(node.id, node.name);
+                      }}
+                      className={`p-2 rounded-xl ${
+                        active ? 'text-slate-300 hover:text-red-300' : 'text-slate-400 hover:text-red-500'
+                      }`}
+                      aria-label="서버 제거"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add Node Modal */}
       {showAddModal && (

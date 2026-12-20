@@ -127,8 +127,9 @@ export const FileBrowser: React.FC<Props> = ({
   // Transfer Queue state
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
 
-  // Mobile FAB, Pull-to-refresh, Long-press state
+  // Mobile FAB, Search toggle, Pull-to-refresh, Long-press state
   const [fabOpen, setFabOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [pullDist, setPullDist] = useState(0);
   const pullStartYRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -853,196 +854,89 @@ export const FileBrowser: React.FC<Props> = ({
         }}
       />
 
-      {/* Top Toolbar (Agy Hub clean white bar) */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 md:px-5 py-3 border-b border-slate-100 bg-white">
-        {/* Breadcrumbs */}
-        <div className="flex items-center gap-0.5 text-sm md:text-[15px] overflow-x-auto min-w-0">
-          <button
-            onClick={() => void loadDir('/')}
-            onDragOver={(e) => {
-              if (!internalDragPaths) return;
-              e.preventDefault();
-              setDropTargetPath('/');
-            }}
-            onDragLeave={() => setDropTargetPath(null)}
-            onDrop={(e) => {
-              if (!internalDragPaths) return;
-              e.preventDefault();
-              e.stopPropagation();
-              const src = internalDragPaths;
-              setInternalDragPaths(null);
-              setDropTargetPath(null);
-              void handleInternalMove(src, '/');
-            }}
-            className={`flex items-center gap-1 px-2 py-1 rounded-lg shrink-0 font-medium transition-colors ${
-              dropTargetPath === '/'
-                ? 'bg-slate-900 text-white'
-                : 'hover:bg-slate-100 text-slate-600'
-            }`}
-          >
-            <Home className="w-4 h-4" />
-            <span>root</span>
-          </button>
-          {segments.map((seg, idx) => {
-            const segPath = '/' + segments.slice(0, idx + 1).join('/');
-            return (
-              <React.Fragment key={segPath}>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                <button
-                  onClick={() => void loadDir(segPath)}
-                  onDragOver={(e) => {
-                    if (!internalDragPaths) return;
-                    e.preventDefault();
-                    setDropTargetPath(segPath);
-                  }}
-                  onDragLeave={() => setDropTargetPath(null)}
-                  onDrop={(e) => {
-                    if (!internalDragPaths) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const src = internalDragPaths;
-                    setInternalDragPaths(null);
-                    setDropTargetPath(null);
-                    void handleInternalMove(src, segPath);
-                  }}
-                  className={`px-2 py-1 rounded-lg truncate max-w-[140px] font-medium transition-colors ${
-                    dropTargetPath === segPath
-                      ? 'bg-slate-900 text-white'
-                      : 'hover:bg-slate-100 text-slate-800'
-                  }`}
-                >
-                  {seg}
-                </button>
-              </React.Fragment>
-            );
-          })}
-        </div>
-
-        {/* Right Controls */}
-        <div className="flex items-center gap-1.5">
-          {/* Search + Recursive toggle */}
-          <div className="relative flex items-center">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={recursiveSearch ? '하위 폴더 검색 (.ext)' : '파일 검색...'}
-              className="w-36 sm:w-52 pl-9 pr-12 py-2 text-sm rounded-xl bg-slate-50 border border-slate-200 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-slate-400"
-            />
-            {searchInput && (
-              <button
-                onClick={() => setSearchInput('')}
-                className="absolute right-8 text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+      {/* Top Toolbar (Ultra-clean 1-line on mobile, full on desktop) */}
+      <div className="border-b border-slate-100 bg-white">
+        <div className="flex items-center justify-between gap-2 px-3 md:px-5 py-2 md:py-3">
+          {/* Breadcrumbs */}
+          <div className="flex items-center gap-0.5 text-sm md:text-[15px] overflow-x-auto min-w-0 flex-1">
             <button
-              onClick={() => setRecursiveSearch((r) => !r)}
-              className={`absolute right-1.5 p-1.5 rounded-md ${
-                recursiveSearch
-                  ? 'bg-blue-50 text-blue-600'
-                  : 'text-slate-400 hover:text-slate-700'
-              }`}
-              title="하위 폴더 재귀 검색 켜기/끄기"
-            >
-              <FolderSearch className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Unified "+ New / Upload" Dropdown (Agy Hub dark primary button) */}
-          <div ref={newMenuRef} className="relative">
-            <button
-              onClick={() => setShowNewMenu((s) => !s)}
-              className="flex items-center gap-1.5 px-3.5 py-2 text-sm rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium shadow-2xs"
-            >
-              <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">올리기 / 만들기</span>
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-
-            {showNewMenu && (
-              <div className="absolute right-0 mt-1.5 z-40 w-56 py-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl text-sm">
-                <button
-                  onClick={() => {
-                    setShowNewMenu(false);
-                    fileInputRef.current?.click();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50"
-                >
-                  <Upload className="w-4 h-4 text-blue-500" />
-                  <span>파일 업로드 (청크 지원)</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setShowNewMenu(false);
-                    folderInputRef.current?.click();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50"
-                >
-                  <FolderUp className="w-4 h-4 text-emerald-500" />
-                  <span>폴더 업로드</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setShowNewMenu(false);
-                    setShowMkdirModal(true);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50"
-                >
-                  <FolderPlus className="w-4 h-4 text-amber-500" />
-                  <span>새 폴더 만들기</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setShowNewMenu(false);
-                    setShowNewComposeModal(true);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50"
-                >
-                  <Rocket className="w-4 h-4 text-purple-500" />
-                  <span>새 Compose 스택 배포</span>
-                </button>
-                <div className="my-1 border-t border-slate-100" />
-                <div className="px-3.5 py-1.5">
-                  <div className="text-[10px] text-slate-400 mb-1">중복 파일명 정책</div>
-                  <select
-                    value={conflictPolicy}
-                    onChange={(e) => setConflictPolicy(e.target.value as ConflictPolicy)}
-                    className="w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700"
-                  >
-                    <option value="rename">자동 이름변경 (1)</option>
-                    <option value="overwrite">덮어쓰기</option>
-                    <option value="skip">건너뛰기</option>
-                  </select>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Secondary Utility Controls Group */}
-          <div className="flex items-center gap-0.5 bg-slate-100/80 p-0.5 rounded-xl border border-slate-200/60">
-            <button
-              onClick={() => {
-                setSelectMode((m) => {
-                  if (m) setSelectedPaths(new Set());
-                  return !m;
-                });
+              onClick={() => void loadDir('/')}
+              onDragOver={(e) => {
+                if (!internalDragPaths) return;
+                e.preventDefault();
+                setDropTargetPath('/');
               }}
-              className={`p-1.5 rounded-lg transition-colors ${
-                selectMode
-                  ? 'bg-white text-blue-600 shadow-2xs'
-                  : 'text-slate-500 hover:text-slate-800'
+              onDragLeave={() => setDropTargetPath(null)}
+              onDrop={(e) => {
+                if (!internalDragPaths) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const src = internalDragPaths;
+                setInternalDragPaths(null);
+                setDropTargetPath(null);
+                void handleInternalMove(src, '/');
+              }}
+              className={`flex items-center gap-1 px-2 py-1 rounded-lg shrink-0 font-medium transition-colors ${
+                dropTargetPath === '/'
+                  ? 'bg-slate-900 text-white'
+                  : 'hover:bg-slate-100 text-slate-600'
               }`}
-              title="다중 선택 모드 (체크박스)"
             >
-              <CheckSquare className="w-4 h-4" />
+              <Home className="w-4 h-4" />
+              <span>root</span>
+            </button>
+            {segments.map((seg, idx) => {
+              const segPath = '/' + segments.slice(0, idx + 1).join('/');
+              return (
+                <React.Fragment key={segPath}>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                  <button
+                    onClick={() => void loadDir(segPath)}
+                    onDragOver={(e) => {
+                      if (!internalDragPaths) return;
+                      e.preventDefault();
+                      setDropTargetPath(segPath);
+                    }}
+                    onDragLeave={() => setDropTargetPath(null)}
+                    onDrop={(e) => {
+                      if (!internalDragPaths) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const src = internalDragPaths;
+                      setInternalDragPaths(null);
+                      setDropTargetPath(null);
+                      void handleInternalMove(src, segPath);
+                    }}
+                    className={`px-2 py-1 rounded-lg truncate max-w-[130px] font-medium transition-colors ${
+                      dropTargetPath === segPath
+                        ? 'bg-slate-900 text-white'
+                        : 'hover:bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    {seg}
+                  </button>
+                </React.Fragment>
+              );
+            })}
+          </div>
+
+          {/* Mobile Compact Action Icons (Search toggle, View, Trash) */}
+          <div className="flex md:hidden items-center gap-0.5 shrink-0">
+            <button
+              onClick={() => setMobileSearchOpen((o) => !o)}
+              className={`w-9 h-9 flex items-center justify-center rounded-xl transition-colors ${
+                mobileSearchOpen || searchInput
+                  ? 'bg-blue-50 text-blue-600'
+                  : 'text-slate-500 active:bg-slate-100'
+              }`}
+              aria-label="검색"
+            >
+              <Search className="w-4 h-4" />
             </button>
             <button
               onClick={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
-              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800"
-              title={viewMode === 'list' ? '그리드(썸네일) 보기' : '리스트 보기'}
+              className="w-9 h-9 flex items-center justify-center rounded-xl text-slate-500 active:bg-slate-100"
+              aria-label="보기 전환"
             >
               {viewMode === 'list' ? (
                 <LayoutGrid className="w-4 h-4" />
@@ -1052,88 +946,206 @@ export const FileBrowser: React.FC<Props> = ({
             </button>
             <button
               onClick={() => setShowTrashModal(true)}
-              className="p-1.5 rounded-lg text-slate-500 hover:text-red-500"
-              title="휴지통"
+              className="w-9 h-9 flex items-center justify-center rounded-xl text-slate-500 active:bg-slate-100"
+              aria-label="휴지통"
             >
               <Trash2 className="w-4 h-4" />
             </button>
+          </div>
+
+          {/* Desktop Full Controls */}
+          <div className="hidden md:flex items-center gap-1.5 shrink-0">
+            {/* Search + Recursive toggle */}
+            <div className="relative flex items-center">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder={recursiveSearch ? '하위 폴더 검색 (.ext)' : '파일 검색...'}
+                className="w-52 pl-9 pr-12 py-2 text-sm rounded-xl bg-slate-50 border border-slate-200 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-slate-400"
+              />
+              {searchInput && (
+                <button
+                  onClick={() => setSearchInput('')}
+                  className="absolute right-8 text-slate-400 hover:text-slate-600"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                onClick={() => setRecursiveSearch((r) => !r)}
+                className={`absolute right-1.5 p-1.5 rounded-md ${
+                  recursiveSearch
+                    ? 'bg-blue-50 text-blue-600'
+                    : 'text-slate-400 hover:text-slate-700'
+                }`}
+                title="하위 폴더 재귀 검색 켜기/끄기"
+              >
+                <FolderSearch className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Unified "+ New / Upload" Dropdown */}
+            <div ref={newMenuRef} className="relative">
+              <button
+                onClick={() => setShowNewMenu((s) => !s)}
+                className="flex items-center gap-1.5 px-3.5 py-2 text-sm rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium shadow-2xs"
+              >
+                <Plus className="w-4 h-4" />
+                <span>올리기 / 만들기</span>
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+
+              {showNewMenu && (
+                <div className="absolute right-0 mt-1.5 z-40 w-56 py-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl text-sm">
+                  <button
+                    onClick={() => {
+                      setShowNewMenu(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50"
+                  >
+                    <Upload className="w-4 h-4 text-blue-500" />
+                    <span>파일 업로드 (청크 지원)</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowNewMenu(false);
+                      folderInputRef.current?.click();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50"
+                  >
+                    <FolderUp className="w-4 h-4 text-emerald-500" />
+                    <span>폴더 업로드</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowNewMenu(false);
+                      setShowMkdirModal(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50"
+                  >
+                    <FolderPlus className="w-4 h-4 text-amber-500" />
+                    <span>새 폴더 만들기</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowNewMenu(false);
+                      setShowNewComposeModal(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50"
+                  >
+                    <Rocket className="w-4 h-4 text-purple-500" />
+                    <span>새 Compose 스택 배포</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-100" />
+                  <div className="px-3.5 py-1.5">
+                    <div className="text-[11px] text-slate-400 mb-1">중복 파일명 정책</div>
+                    <select
+                      value={conflictPolicy}
+                      onChange={(e) => setConflictPolicy(e.target.value as ConflictPolicy)}
+                      className="w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700"
+                    >
+                      <option value="rename">자동 이름변경 (1)</option>
+                      <option value="overwrite">덮어쓰기</option>
+                      <option value="skip">건너뛰기</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Secondary Utility Controls Group */}
+            <div className="flex items-center gap-0.5 bg-slate-100/80 p-0.5 rounded-xl border border-slate-200/60">
+              <button
+                onClick={() => {
+                  setSelectMode((m) => {
+                    if (m) setSelectedPaths(new Set());
+                    return !m;
+                  });
+                }}
+                className={`p-1.5 rounded-lg transition-colors ${
+                  selectMode
+                    ? 'bg-white text-blue-600 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+                title="다중 선택 모드 (체크박스)"
+              >
+                <CheckSquare className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800"
+                title={viewMode === 'list' ? '그리드(썸네일) 보기' : '리스트 보기'}
+              >
+                {viewMode === 'list' ? (
+                  <LayoutGrid className="w-4 h-4" />
+                ) : (
+                  <List className="w-4 h-4" />
+                )}
+              </button>
+              <button
+                onClick={() => setShowTrashModal(true)}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-red-500"
+                title="휴지통"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => void loadDir(currentPath)}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800"
+                title="새로고침"
+              >
+                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Mobile Expandable Search Bar (only shown when toggled) */}
+        {mobileSearchOpen && (
+          <div className="md:hidden px-3 pb-2.5 flex items-center gap-1.5">
+            <div className="relative flex-1 flex items-center">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+              <input
+                autoFocus
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder={recursiveSearch ? '하위 폴더 검색 (.ext)' : '파일 이름 검색...'}
+                className="w-full pl-9 pr-12 py-2 text-sm rounded-xl bg-slate-50 border border-slate-200 text-slate-800 focus:outline-none focus:bg-white focus:border-slate-400"
+              />
+              {searchInput && (
+                <button
+                  onClick={() => setSearchInput('')}
+                  className="absolute right-9 text-slate-400"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                onClick={() => setRecursiveSearch((r) => !r)}
+                className={`absolute right-1.5 p-1.5 rounded-lg ${
+                  recursiveSearch ? 'bg-blue-50 text-blue-600' : 'text-slate-400'
+                }`}
+                title="하위 폴더 검색"
+              >
+                <FolderSearch className="w-4 h-4" />
+              </button>
+            </div>
             <button
-              onClick={() => void loadDir(currentPath)}
-              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800"
-              title="새로고침"
+              onClick={() => {
+                setSearchInput('');
+                setMobileSearchOpen(false);
+              }}
+              className="px-2.5 py-2 text-xs font-medium text-slate-500"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              닫기
             </button>
           </div>
-        </div>
+        )}
       </div>
-
-      {/* Contextual Selection / Clipboard Action Bar */}
-      {(selectedPaths.size > 0 || (clipboard && clipboard.sourceNodeId === nodeId)) && (
-        <div className="px-4 py-2 bg-blue-50/80 border-b border-blue-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-blue-700 font-medium">
-            {selectedPaths.size > 0 ? (
-              <>
-                <span>{selectedPaths.size}개 선택됨</span>
-                <button
-                  onClick={() => setSelectedPaths(new Set())}
-                  className="text-[11px] text-blue-500 hover:text-blue-700 underline"
-                >
-                  해제
-                </button>
-              </>
-            ) : (
-              <span className="text-emerald-700">
-                클립보드: {clipboard?.paths.length}개 ({clipboard?.mode === 'copy' ? '복사' : '이동'} 대기)
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            {selectedPaths.size > 0 && (
-              <>
-                <button
-                  onClick={() => void handleDownloadZip()}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-amber-600 font-medium"
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  <span>ZIP</span>
-                </button>
-                <button
-                  onClick={handleCopy}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">복사</span>
-                </button>
-                <button
-                  onClick={handleCut}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700"
-                >
-                  <Scissors className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">이동</span>
-                </button>
-                <button
-                  onClick={openDeleteConfirm}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 text-red-600 font-medium"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>삭제</span>
-                </button>
-              </>
-            )}
-            {clipboard && clipboard.sourceNodeId === nodeId && (
-              <button
-                onClick={() => void handlePaste()}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium"
-              >
-                <ClipboardPaste className="w-3.5 h-3.5" />
-                <span>여기에 붙여넣기</span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* Recursive search indicator */}
       {recursiveSearch && searchQuery && (
@@ -1677,10 +1689,88 @@ export const FileBrowser: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Floating Selection / Clipboard Action Dock (Zero Layout Shift!) */}
+      {(selectedPaths.size > 0 || (clipboard && clipboard.sourceNodeId === nodeId)) && (
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] px-3.5 py-2 bg-slate-900/95 backdrop-blur-sm text-white rounded-2xl shadow-2xl border border-slate-700/80 flex items-center gap-2.5 text-sm">
+          <div className="flex items-center gap-2 font-medium shrink-0">
+            {selectedPaths.size > 0 ? (
+              <>
+                <span className="text-blue-300">{selectedPaths.size}개 선택</span>
+                <button
+                  onClick={() => setSelectedPaths(new Set())}
+                  className="p-0.5 rounded-md hover:bg-slate-800 text-slate-400 hover:text-white"
+                  title="선택 해제 (Esc)"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </>
+            ) : (
+              <span className="text-emerald-300 text-xs">
+                {clipboard?.paths.length}개 {clipboard?.mode === 'copy' ? '복사' : '이동'} 대기
+              </span>
+            )}
+          </div>
+
+          <div className="h-4 w-px bg-slate-700 shrink-0" />
+
+          <div className="flex items-center gap-1">
+            {selectedPaths.size > 0 && (
+              <>
+                <button
+                  onClick={() => void handleDownloadZip()}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl hover:bg-slate-800 text-amber-300 font-medium"
+                  title="ZIP 다운로드"
+                >
+                  <Archive className="w-4 h-4" />
+                  <span className="hidden sm:inline">ZIP</span>
+                </button>
+                <button
+                  onClick={handleCopy}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl hover:bg-slate-800 text-slate-200"
+                  title="복사 (Ctrl+C)"
+                >
+                  <Copy className="w-4 h-4" />
+                  <span className="hidden sm:inline">복사</span>
+                </button>
+                <button
+                  onClick={handleCut}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl hover:bg-slate-800 text-slate-200"
+                  title="이동 (Ctrl+X)"
+                >
+                  <Scissors className="w-4 h-4" />
+                  <span className="hidden sm:inline">이동</span>
+                </button>
+                <button
+                  onClick={openDeleteConfirm}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-xl hover:bg-red-950/80 text-red-400 font-medium"
+                  title="삭제 (Del)"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span className="hidden sm:inline">삭제</span>
+                </button>
+              </>
+            )}
+            {clipboard && clipboard.sourceNodeId === nodeId && (
+              <button
+                onClick={() => void handlePaste()}
+                className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
+              >
+                <ClipboardPaste className="w-4 h-4" />
+                <span>붙여넣기</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Toast Notification with optional 5s Undo */}
       {toast && (
         <div
-          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-xs font-medium shadow-lg border flex items-center gap-3 ${
+          className={`fixed left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-sm font-medium shadow-lg border flex items-center gap-3 ${
+            selectedPaths.size > 0 || (clipboard && clipboard.sourceNodeId === nodeId)
+              ? 'bottom-20'
+              : 'bottom-4'
+          } ${
             toast.type === 'error'
               ? 'bg-red-50 border-red-200 text-red-700'
               : 'bg-slate-900 border-slate-800 text-white'
@@ -1731,10 +1821,12 @@ export const FileBrowser: React.FC<Props> = ({
         />
       )}
 
-      {/* Mobile Thumb-Zone FAB (Agy Hub dark charcoal pill) */}
+      {/* Mobile Thumb-Zone FAB (positioned cleanly above Bottom Tab Bar) */}
       <div
-        className={`md:hidden fixed right-4 z-30 flex flex-col items-end gap-2.5 pb-[env(safe-area-inset-bottom)] ${
-          nodeTransfers.length > 0 ? 'bottom-20' : 'bottom-5'
+        className={`md:hidden absolute right-4 z-30 flex flex-col items-end gap-2.5 ${
+          selectedPaths.size > 0 || (clipboard && clipboard.sourceNodeId === nodeId)
+            ? 'bottom-20'
+            : 'bottom-4'
         }`}
       >
         {fabOpen && (
@@ -1744,30 +1836,40 @@ export const FileBrowser: React.FC<Props> = ({
                 setFabOpen(false);
                 cameraInputRef.current?.click();
               }}
-              className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-white border border-slate-200 shadow-lg text-xs font-medium text-slate-800 active:bg-slate-50"
+              className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-white border border-slate-200 shadow-lg text-sm font-medium text-slate-800 active:bg-slate-50"
             >
               <Camera className="w-4 h-4 text-emerald-500" />
-              <span>카메라 촬영 업로드</span>
+              <span>카메라 촬영</span>
             </button>
             <button
               onClick={() => {
                 setFabOpen(false);
                 fileInputRef.current?.click();
               }}
-              className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-white border border-slate-200 shadow-lg text-xs font-medium text-slate-800 active:bg-slate-50"
+              className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-white border border-slate-200 shadow-lg text-sm font-medium text-slate-800 active:bg-slate-50"
             >
               <Upload className="w-4 h-4 text-blue-500" />
-              <span>사진 · 파일 업로드</span>
+              <span>파일 업로드</span>
             </button>
             <button
               onClick={() => {
                 setFabOpen(false);
                 setShowMkdirModal(true);
               }}
-              className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-white border border-slate-200 shadow-lg text-xs font-medium text-slate-800 active:bg-slate-50"
+              className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-white border border-slate-200 shadow-lg text-sm font-medium text-slate-800 active:bg-slate-50"
             >
               <FolderPlus className="w-4 h-4 text-amber-500" />
-              <span>새 폴더 만들기</span>
+              <span>새 폴더</span>
+            </button>
+            <button
+              onClick={() => {
+                setFabOpen(false);
+                setShowNewComposeModal(true);
+              }}
+              className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-white border border-slate-200 shadow-lg text-sm font-medium text-slate-800 active:bg-slate-50"
+            >
+              <Rocket className="w-4 h-4 text-purple-500" />
+              <span>새 Compose 스택</span>
             </button>
           </div>
         )}
