@@ -89,6 +89,10 @@ func main() {
 	mux.HandleFunc("GET /api/files/content", fileHandler.ReadContent)
 	mux.HandleFunc("PUT /api/files/content", fileHandler.WriteContent)
 	mux.HandleFunc("GET /api/files/download", fileHandler.Download)
+	mux.HandleFunc("GET /api/files/preview", fileHandler.Preview)
+	mux.HandleFunc("GET /api/files/thumb", fileHandler.Thumb)
+	mux.HandleFunc("POST /api/files/download-zip", fileHandler.DownloadZip)
+	mux.HandleFunc("GET /api/files/search", fileHandler.Search)
 	mux.HandleFunc("POST /api/files/upload", fileHandler.Upload)
 	mux.HandleFunc("POST /api/files/mkdir", fileHandler.Mkdir)
 	mux.HandleFunc("POST /api/files/rename", fileHandler.Rename)
@@ -96,6 +100,12 @@ func main() {
 	mux.HandleFunc("POST /api/files/move", fileHandler.Move)
 	mux.HandleFunc("POST /api/files/delete", fileHandler.DeleteBatch)
 	mux.HandleFunc("DELETE /api/files", fileHandler.Delete)
+
+	// Trash (Safe Delete & Recovery)
+	mux.HandleFunc("POST /api/files/trash", fileHandler.MoveToTrash)
+	mux.HandleFunc("GET /api/files/trash", fileHandler.ListTrash)
+	mux.HandleFunc("POST /api/files/trash/restore", fileHandler.RestoreTrash)
+	mux.HandleFunc("DELETE /api/files/trash", fileHandler.DeleteTrash)
 
 	// Resumable Chunked Upload API
 	mux.HandleFunc("POST /api/files/uploads/init", uploadManager.Init)

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -186,7 +188,7 @@ func (h *FileHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	result := make([]FileEntry, 0, len(entries))
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), tmpFilePrefix) {
+		if strings.HasPrefix(e.Name(), tmpFilePrefix) || e.Name() == trashDirName {
 			continue
 		}
 		info, err := e.Info()
@@ -300,7 +302,18 @@ func (h *FileHandler) Download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", info.Name()))
+	// Explicit MIME type + nosniff prevents mobile browsers from renaming files to .zip
+	ctype := mime.TypeByExtension(strings.ToLower(filepath.Ext(info.Name())))
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	encodedName := url.PathEscape(info.Name())
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set(
+		"Content-Disposition",
+		fmt.Sprintf("attachment; filename=%q; filename*=UTF-8''%s", info.Name(), encodedName),
+	)
 	http.ServeFile(w, r, fullPath)
 }
 

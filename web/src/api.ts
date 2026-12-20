@@ -16,6 +16,15 @@ export interface FileEntry {
   modTime: string;
 }
 
+export interface TrashItem {
+  id: string;
+  name: string;
+  origPath: string;
+  isDir: boolean;
+  size: number;
+  deletedAt: string;
+}
+
 export interface DockerPort {
   IP?: string;
   PrivatePort: number;
@@ -132,6 +141,91 @@ export const api = {
     ),
   downloadUrl: (nodeId: string, path: string) =>
     `/api/nodes/${nodeId}/proxy/files/download?path=${encodeURIComponent(path)}`,
+  previewUrl: (nodeId: string, path: string) =>
+    `/api/nodes/${nodeId}/proxy/files/preview?path=${encodeURIComponent(path)}`,
+  thumbUrl: (nodeId: string, path: string, width = 320) =>
+    `/api/nodes/${nodeId}/proxy/files/thumb?path=${encodeURIComponent(path)}&w=${width}`,
+  downloadZip: async (nodeId: string, paths: string[], name?: string) => {
+    const res = await fetch(`/api/nodes/${nodeId}/proxy/files/download-zip`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths, name }),
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const d = await res.json();
+        if (d.error) msg = d.error;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(res.status, msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download =
+      name ||
+      (paths.length === 1
+        ? `${paths[0].split('/').filter(Boolean).pop() || 'archive'}.zip`
+        : `download-${Date.now()}.zip`);
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
+  searchFiles: (
+    nodeId: string,
+    path: string,
+    q: string,
+    ext = '',
+    signal?: AbortSignal
+  ) =>
+    req<{ entries: FileEntry[]; truncated: boolean }>(
+      `/api/nodes/${nodeId}/proxy/files/search?path=${encodeURIComponent(path)}&q=${encodeURIComponent(q)}&ext=${encodeURIComponent(ext)}`,
+      { signal }
+    ),
+  moveToTrash: (nodeId: string, paths: string[]) =>
+    req<{ trashed: TrashItem[] }>(`/api/nodes/${nodeId}/proxy/files/trash`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths }),
+    }),
+  listTrash: (nodeId: string) =>
+    req<{ items: TrashItem[] }>(`/api/nodes/${nodeId}/proxy/files/trash`),
+  restoreTrash: (nodeId: string, ids: string[]) =>
+    req<{ restored: string[] }>(`/api/nodes/${nodeId}/proxy/files/trash/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    }),
+  deleteTrash: (nodeId: string, opts: { id?: string; all?: boolean }) =>
+    req<unknown>(
+      opts.all
+        ? `/api/nodes/${nodeId}/proxy/files/trash?all=true`
+        : `/api/nodes/${nodeId}/proxy/files/trash?id=${encodeURIComponent(opts.id || '')}`,
+      { method: 'DELETE' }
+    ),
+  createShareLink: (nodeId: string, path: string, expiresHours = 24) =>
+    req<{ token: string; path: string; expiresAt: string }>('/api/share', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nodeId, path, expiresHours }),
+    }),
+  transferBetweenNodes: (payload: {
+    sourceNodeId: string;
+    sourcePath: string;
+    targetNodeId: string;
+    targetDir: string;
+    conflict: ConflictPolicy;
+  }) =>
+    req<{ uploaded: string[] }>('/api/nodes/transfer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
   mkdir: (nodeId: string, path: string) =>
     req<{ path: string }>(`/api/nodes/${nodeId}/proxy/files/mkdir`, {
       method: 'POST',

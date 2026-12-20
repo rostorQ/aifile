@@ -30,6 +30,7 @@ interface InternalTask {
   uploadId?: string;
   chunkSize: number;
   controller?: AbortController;
+  autoPausedByNetwork?: boolean;
 }
 
 export interface DroppedFile {
@@ -126,6 +127,45 @@ export class UploadQueueManager {
   private activeCount = 0;
   private onNodeComplete?: (nodeId: string, targetDir: string) => void;
 
+  constructor() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('offline', () => this.handleNetworkOffline());
+      window.addEventListener('online', () => this.handleNetworkOnline());
+    }
+  }
+
+  private handleNetworkOffline() {
+    let changed = false;
+    for (const task of this.tasks.values()) {
+      if (task.item.status === 'uploading' || task.item.status === 'queued') {
+        task.autoPausedByNetwork = true;
+        task.item.status = 'paused';
+        task.item.speedBps = 0;
+        task.item.etaSeconds = null;
+        task.item.error = '네트워크 전환/오프라인 감지 — 복구 시 자동 재개됩니다.';
+        task.controller?.abort();
+        changed = true;
+      }
+    }
+    if (changed) this.emit();
+  }
+
+  private handleNetworkOnline() {
+    let resumed = false;
+    for (const task of this.tasks.values()) {
+      if (task.item.status === 'paused' && task.autoPausedByNetwork) {
+        task.autoPausedByNetwork = false;
+        task.item.status = 'queued';
+        task.item.error = undefined;
+        resumed = true;
+      }
+    }
+    if (resumed) {
+      this.emit();
+      this.pump();
+    }
+  }
+
   setCompletionHandler(cb: (nodeId: string, targetDir: string) => void) {
     this.onNodeComplete = cb;
   }
@@ -183,6 +223,7 @@ export class UploadQueueManager {
     const task = this.tasks.get(id);
     if (!task) return;
     if (task.item.status === 'uploading' || task.item.status === 'queued') {
+      task.autoPausedByNetwork = false;
       task.item.status = 'paused';
       task.item.speedBps = 0;
       task.item.etaSeconds = null;
@@ -195,6 +236,7 @@ export class UploadQueueManager {
     const task = this.tasks.get(id);
     if (!task) return;
     if (task.item.status === 'paused') {
+      task.autoPausedByNetwork = false;
       task.item.status = 'queued';
       task.item.error = undefined;
       this.emit();
@@ -322,6 +364,16 @@ export class UploadQueueManager {
             break;
           } catch (err) {
             if (controller.signal.aborted) return;
+            // If browser went offline mid-chunk, auto-pause and wait for online event
+            if (typeof navigator !== 'undefined' && !navigator.onLine) {
+              task.autoPausedByNetwork = true;
+              item.status = 'paused';
+              item.speedBps = 0;
+              item.etaSeconds = null;
+              item.error = '네트워크 연결 대기 중 — 복구 시 자동 재개됩니다.';
+              this.emit();
+              return;
+            }
             // Session expired on server -> reset uploadId so user can retry cleanly
             if (err instanceof ApiError && err.status === 404) {
               task.uploadId = undefined;

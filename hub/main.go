@@ -79,6 +79,7 @@ func main() {
 
 	auth := NewAuthManager(cfg.AdminPassword, cfg.SessionSecret, cfg.CookieSecure)
 	proxy := NewAgentProxy(store)
+	share := NewShareHandler(store, cfg.SessionSecret)
 
 	mux := http.NewServeMux()
 
@@ -87,15 +88,21 @@ func main() {
 	mux.HandleFunc("POST /api/auth/logout", auth.HandleLogout)
 	mux.HandleFunc("GET /api/auth/me", auth.HandleMe)
 
+	// Public signed share download (no login required, HMAC + expiry verified)
+	mux.HandleFunc("GET /s/{token}", share.HandlePublicDownload)
+
 	// Protected API
 	apiMux := http.NewServeMux()
 	apiMux.HandleFunc("GET /api/nodes", proxy.HandleListNodes)
 	apiMux.HandleFunc("POST /api/nodes", proxy.HandleAddNode)
+	apiMux.HandleFunc("POST /api/nodes/transfer", share.HandleCrossNodeTransfer)
 	apiMux.HandleFunc("DELETE /api/nodes/{id}", proxy.HandleDeleteNode)
 	apiMux.HandleFunc("/api/nodes/{id}/proxy/", proxy.HandleProxy)
+	apiMux.HandleFunc("POST /api/share", share.HandleCreateShare)
 
 	mux.Handle("/api/nodes", auth.RequireAuth(apiMux))
 	mux.Handle("/api/nodes/", auth.RequireAuth(apiMux))
+	mux.Handle("/api/share", auth.RequireAuth(apiMux))
 
 	// Static React SPA
 	mux.Handle("/", spaHandler(cfg.StaticDir))

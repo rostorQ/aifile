@@ -1,40 +1,75 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowDown,
   ArrowUp,
+  Camera,
+  CheckSquare,
+  ChevronDown,
   ChevronRight,
   ClipboardPaste,
+  Copy,
   Download,
+  Eye,
   FileCode2,
-  FileText,
   Folder,
   FolderPlus,
+  FolderSearch,
   FolderUp,
   Home,
+  LayoutGrid,
+  List,
+  MoreVertical,
+  Pin,
+  Plus,
   RefreshCw,
   Rocket,
+  RotateCcw,
   Save,
+  Scissors,
   Search,
+  Square,
   Trash2,
   Upload,
   UploadCloud,
   X,
 } from 'lucide-react';
-import { api, ComposeAction, ConflictPolicy, FileEntry, formatBytes } from '../api';
+import {
+  api,
+  ComposeAction,
+  ConflictPolicy,
+  FileEntry,
+  formatBytes,
+  NodeStatus,
+} from '../api';
 import {
   extractDroppedFiles,
   TransferItem,
   uploadQueue,
 } from '../lib/uploadManager';
+import { FileTypeIcon, getPreviewKind, isComposeFile } from '../lib/fileIcons';
 import { TransferDrawer } from './TransferDrawer';
 import { ContextMenu } from './ContextMenu';
+import { PreviewModal } from './PreviewModal';
+import { TrashModal } from './TrashModal';
+import {
+  DeleteConfirmModal,
+  MkdirModal,
+  ShareLinkModal,
+  TransferNodeModal,
+} from './ActionModals';
 
 interface Props {
   nodeId: string;
+  nodes: NodeStatus[];
+  navigatePath?: string | null;
+  onNavigated?: () => void;
+  onPinPath?: (path: string) => void;
 }
 
 type SortField = 'name' | 'size' | 'modTime';
 type SortOrder = 'asc' | 'desc';
+type ViewMode = 'list' | 'grid';
 
 interface ClipboardState {
   mode: 'copy' | 'cut';
@@ -42,32 +77,40 @@ interface ClipboardState {
   sourceNodeId: string;
 }
 
-const ROW_HEIGHT = 44;
-const OVERSCAN = 8;
-
-function isComposeFile(name: string): boolean {
-  const lower = name.toLowerCase();
-  return (
-    (lower.includes('compose') ||
-      lower === 'docker-compose.yml' ||
-      lower === 'docker-compose.yaml') &&
-    (lower.endsWith('.yml') || lower.endsWith('.yaml'))
-  );
+interface ToastState {
+  type: 'info' | 'error';
+  text: string;
+  undoTrashIds?: string[];
 }
 
-export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
+const ROW_HEIGHT = 52;
+const OVERSCAN = 8;
+
+export const FileBrowser: React.FC<Props> = ({
+  nodeId,
+  nodes,
+  navigatePath,
+  onNavigated,
+  onPinPath,
+}) => {
   const [currentPath, setCurrentPath] = useState('/');
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
 
-  // Search & Sort
+  // View, Search & Sort
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [selectMode, setSelectMode] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [recursiveSearch, setRecursiveSearch] = useState(false);
+  const [searchResults, setSearchResults] = useState<FileEntry[] | null>(null);
+  const [searchTruncated, setSearchTruncated] = useState(false);
   const [sortField, setSortField] = useState<SortField>('name');
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
   const [conflictPolicy, setConflictPolicy] = useState<ConflictPolicy>('rename');
+  const [showNewMenu, setShowNewMenu] = useState(false);
 
   // Selection, Inline Rename, Clipboard, Context Menu
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
@@ -81,12 +124,30 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
     entry: FileEntry | null;
   } | null>(null);
 
-  // Drag & Drop overlay
-  const [isDragging, setIsDragging] = useState(false);
+  // Drag & Drop (External Upload + Internal Move)
+  const [isExternalDragging, setIsExternalDragging] = useState(false);
+  const [internalDragPaths, setInternalDragPaths] = useState<string[] | null>(null);
+  const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
   const dragCounterRef = useRef(0);
 
   // Transfer Queue state
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
+
+  // Mobile FAB, Pull-to-refresh, Long-press state
+  const [fabOpen, setFabOpen] = useState(false);
+  const [pullDist, setPullDist] = useState(0);
+  const pullStartYRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTriggeredRef = useRef(false);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+
+  // Modals
+  const [previewEntry, setPreviewEntry] = useState<FileEntry | null>(null);
+  const [showMkdirModal, setShowMkdirModal] = useState(false);
+  const [deleteTargetPaths, setDeleteTargetPaths] = useState<string[] | null>(null);
+  const [showTrashModal, setShowTrashModal] = useState(false);
+  const [sharePath, setSharePath] = useState<string | null>(null);
+  const [transferSourcePath, setTransferSourcePath] = useState<string | null>(null);
 
   // Text editor modal state
   const [editingPath, setEditingPath] = useState<string | null>(null);
@@ -103,31 +164,63 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(600);
 
-  // Refs for inputs & cancellation
+  // Refs
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const newMenuRef = useRef<HTMLDivElement>(null);
   const listAbortRef = useRef<AbortController | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
   const currentPathRef = useRef(currentPath);
   currentPathRef.current = currentPath;
 
-  const showToast = useCallback((text: string, type: 'info' | 'error' = 'info') => {
-    setToast({ text, type });
-  }, []);
+  const showToast = useCallback(
+    (text: string, type: 'info' | 'error' = 'info', undoTrashIds?: string[]) => {
+      setToast({ text, type, undoTrashIds });
+    },
+    []
+  );
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3200);
+    const ms = toast.undoTrashIds?.length ? 5500 : 3200;
+    const t = setTimeout(() => setToast(null), ms);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Debounce search input (150ms)
+  // Close "+ New" dropdown on outside click
   useEffect(() => {
-    const t = setTimeout(() => setSearchQuery(searchInput.trim().toLowerCase()), 150);
+    if (!showNewMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (newMenuRef.current && !newMenuRef.current.contains(e.target as Node)) {
+        setShowNewMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [showNewMenu]);
+
+  // Debounce search input (180ms)
+  useEffect(() => {
+    const t = setTimeout(() => setSearchQuery(searchInput.trim()), 180);
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  // Load directory with AbortController to prevent stale overwrites
+  // Warn before closing tab if uploads are active
+  useEffect(() => {
+    const hasActive = transfers.some(
+      (t) => t.status === 'uploading' || t.status === 'queued'
+    );
+    if (!hasActive) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [transfers]);
+
+  // Load directory
   const loadDir = useCallback(
     async (path: string) => {
       listAbortRef.current?.abort();
@@ -158,18 +251,71 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
     [nodeId]
   );
 
+  // Reset on node change
   useEffect(() => {
     setCurrentPath('/');
     setSearchInput('');
     setSearchQuery('');
+    setSearchResults(null);
     setClipboard(null);
+    setSelectMode(false);
     void loadDir('/');
     return () => {
       listAbortRef.current?.abort();
+      searchAbortRef.current?.abort();
     };
   }, [nodeId, loadDir]);
 
-  // Subscribe to global upload queue and auto-refresh on completion
+  // Navigate when sidebar pinned path clicked
+  useEffect(() => {
+    if (navigatePath) {
+      setSearchInput('');
+      setSearchQuery('');
+      setSearchResults(null);
+      void loadDir(navigatePath);
+      onNavigated?.();
+    }
+  }, [navigatePath, loadDir, onNavigated]);
+
+  // Recursive backend search when enabled
+  useEffect(() => {
+    if (!recursiveSearch || !searchQuery) {
+      setSearchResults(null);
+      setSearchTruncated(false);
+      return;
+    }
+    searchAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    searchAbortRef.current = ctrl;
+
+    let ext = '';
+    let q = searchQuery;
+    if (q.startsWith('.') && !q.includes(' ') && q.length <= 10) {
+      ext = q;
+      q = '';
+    }
+
+    setLoading(true);
+    api
+      .searchFiles(nodeId, currentPath, q, ext, ctrl.signal)
+      .then((res) => {
+        if (ctrl.signal.aborted) return;
+        setSearchResults(res.entries);
+        setSearchTruncated(res.truncated);
+      })
+      .catch((e) => {
+        if (!ctrl.signal.aborted) {
+          showToast(e instanceof Error ? e.message : '검색 실패', 'error');
+        }
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+
+    return () => ctrl.abort();
+  }, [nodeId, currentPath, recursiveSearch, searchQuery, showToast]);
+
+  // Subscribe to global upload queue
   useEffect(() => {
     const unsub = uploadQueue.subscribe(setTransfers);
     uploadQueue.setCompletionHandler((completedNodeId, targetDir) => {
@@ -177,12 +323,10 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
         void loadDir(currentPathRef.current);
       }
     });
-    return () => {
-      unsub();
-    };
+    return () => unsub();
   }, [nodeId, loadDir]);
 
-  // Observe scroll container viewport height for virtualizer
+  // Observe viewport height for virtual scroll
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
@@ -197,15 +341,23 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
 
   // Filtered and sorted entries
   const visibleEntries = useMemo(() => {
-    const filtered = searchQuery
-      ? entries.filter((e) => e.name.toLowerCase().includes(searchQuery))
-      : entries;
+    const base =
+      recursiveSearch && searchQuery && searchResults !== null
+        ? searchResults
+        : searchQuery
+        ? entries.filter((e) =>
+            e.name.toLowerCase().includes(searchQuery.toLowerCase())
+          )
+        : entries;
 
-    return [...filtered].sort((a, b) => {
+    return [...base].sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
       let cmp = 0;
       if (sortField === 'name') {
-        cmp = a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
+        cmp = a.name.localeCompare(b.name, undefined, {
+          sensitivity: 'base',
+          numeric: true,
+        });
       } else if (sortField === 'size') {
         cmp = a.size - b.size;
       } else {
@@ -213,9 +365,9 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
       }
       return sortOrder === 'asc' ? cmp : -cmp;
     });
-  }, [entries, searchQuery, sortField, sortOrder]);
+  }, [entries, searchResults, recursiveSearch, searchQuery, sortField, sortOrder]);
 
-  // Virtual scrolling window calculation
+  // Virtual scrolling window
   const totalHeight = visibleEntries.length * ROW_HEIGHT;
   const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
   const endIndex = Math.min(
@@ -233,7 +385,7 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
     }
   };
 
-  // Focus & select stem (excluding extension) on inline rename start
+  // Inline rename
   const startInlineRename = useCallback((entry: FileEntry) => {
     setRenamingPath(entry.path);
     setRenameValue(entry.name);
@@ -243,15 +395,11 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
       if (!input) return;
       input.focus();
       const dotIdx = !entry.isDir ? entry.name.lastIndexOf('.') : -1;
-      if (dotIdx > 0) {
-        input.setSelectionRange(0, dotIdx);
-      } else {
-        input.select();
-      }
+      if (dotIdx > 0) input.setSelectionRange(0, dotIdx);
+      else input.select();
     });
   }, []);
 
-  // Commit inline rename with Optimistic UI + rollback on error
   const commitInlineRename = useCallback(async () => {
     if (!renamingPath) return;
     const trimmed = renameValue.trim();
@@ -268,7 +416,6 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
     const newPath = `${parent}/${trimmed}`;
     const prevEntries = entries;
 
-    // Optimistic update
     setEntries((prev) =>
       prev.map((e) =>
         e.path === targetEntry.path ? { ...e, name: trimmed, path: newPath } : e
@@ -285,23 +432,6 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
     }
   }, [renamingPath, renameValue, entries, currentPath, nodeId, conflictPolicy, showToast]);
 
-  const handleOpen = useCallback(
-    async (entry: FileEntry) => {
-      if (entry.isDir) {
-        void loadDir(entry.path);
-        return;
-      }
-      try {
-        const res = await api.readFile(nodeId, entry.path);
-        setEditingPath(res.path);
-        setEditorContent(res.content);
-      } catch (e) {
-        showToast(e instanceof Error ? e.message : '파일을 열 수 없습니다.', 'error');
-      }
-    },
-    [nodeId, loadDir, showToast]
-  );
-
   const handleDownload = useCallback(
     (entry: FileEntry) => {
       const a = document.createElement('a');
@@ -312,6 +442,49 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
       document.body.removeChild(a);
     },
     [nodeId]
+  );
+
+  const handleDownloadZip = useCallback(
+    async (pathsArg?: string[]) => {
+      const paths = pathsArg || Array.from(selectedPaths);
+      if (paths.length === 0) return;
+      showToast('ZIP 압축 다운로드를 준비 중입니다...');
+      try {
+        await api.downloadZip(nodeId, paths);
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : 'ZIP 다운로드 실패', 'error');
+      }
+    },
+    [nodeId, selectedPaths, showToast]
+  );
+
+  const handleOpen = useCallback(
+    async (entry: FileEntry, forceEdit = false) => {
+      if (entry.isDir) {
+        setSearchInput('');
+        setSearchQuery('');
+        setSearchResults(null);
+        void loadDir(entry.path);
+        return;
+      }
+      const kind = getPreviewKind(entry.name, false);
+      if (!forceEdit && (kind === 'image' || kind === 'pdf' || kind === 'video' || kind === 'audio')) {
+        setPreviewEntry(entry);
+        return;
+      }
+      if (!forceEdit && kind === 'none') {
+        handleDownload(entry);
+        return;
+      }
+      try {
+        const res = await api.readFile(nodeId, entry.path);
+        setEditingPath(res.path);
+        setEditorContent(res.content);
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : '파일을 열 수 없습니다.', 'error');
+      }
+    },
+    [nodeId, loadDir, handleDownload, showToast]
   );
 
   const handleSaveEditor = async () => {
@@ -346,26 +519,53 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
     }
   };
 
-  const handleDeleteSelected = useCallback(async () => {
+  const openDeleteConfirm = useCallback(() => {
     const paths = Array.from(selectedPaths);
     if (paths.length === 0) return;
-    const label =
-      paths.length === 1 ? paths[0] : `${paths.length}개 항목`;
-    if (!confirm(`정말 삭제하시겠습니까?\n${label}`)) return;
+    setDeleteTargetPaths(paths);
+  }, [selectedPaths]);
 
+  const executeMoveToTrash = async (paths: string[]) => {
     const prevEntries = entries;
-    // Optimistic removal
-    setEntries((prev) => prev.filter((e) => !selectedPaths.has(e.path)));
+    const pathSet = new Set(paths);
+    setEntries((prev) => prev.filter((e) => !pathSet.has(e.path)));
+    setSelectedPaths(new Set());
+
+    try {
+      const res = await api.moveToTrash(nodeId, paths);
+      const ids = (res.trashed || []).map((t) => t.id);
+      showToast(`${paths.length}개 항목을 휴지통으로 이동했습니다.`, 'info', ids);
+    } catch (e) {
+      setEntries(prevEntries);
+      showToast(e instanceof Error ? e.message : '휴지통 이동 실패', 'error');
+    }
+  };
+
+  const executePermanentDelete = async (paths: string[]) => {
+    const prevEntries = entries;
+    const pathSet = new Set(paths);
+    setEntries((prev) => prev.filter((e) => !pathSet.has(e.path)));
     setSelectedPaths(new Set());
 
     try {
       await api.deleteFilesBatch(nodeId, paths);
-      showToast(`${paths.length}개 항목을 삭제했습니다.`);
+      showToast(`${paths.length}개 항목을 영구 삭제했습니다.`);
     } catch (e) {
       setEntries(prevEntries);
       showToast(e instanceof Error ? e.message : '삭제 실패', 'error');
     }
-  }, [selectedPaths, entries, nodeId, showToast]);
+  };
+
+  const handleUndoTrash = async (ids: string[]) => {
+    setToast(null);
+    try {
+      await api.restoreTrash(nodeId, ids);
+      showToast('삭제를 취소하고 복원했습니다.');
+      void loadDir(currentPath);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '복원 실패', 'error');
+    }
+  };
 
   const handleCopy = useCallback(() => {
     const paths = Array.from(selectedPaths);
@@ -402,20 +602,18 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
     }
   }, [clipboard, nodeId, currentPath, conflictPolicy, loadDir, showToast]);
 
-  const handleMkdir = async () => {
-    const name = prompt('새 폴더 이름을 입력하세요:');
-    if (!name || !name.trim()) return;
-    const target =
-      currentPath === '/' ? `/${name.trim()}` : `${currentPath}/${name.trim()}`;
+  const handleInternalMove = async (sources: string[], destDir: string) => {
+    const filtered = sources.filter((s) => s !== destDir);
+    if (filtered.length === 0) return;
     try {
-      await api.mkdir(nodeId, target);
+      await api.moveFiles(nodeId, filtered, destDir, conflictPolicy);
+      showToast(`${filtered.length}개 항목을 ${destDir}(으)로 이동했습니다.`);
       void loadDir(currentPath);
     } catch (e) {
-      showToast(e instanceof Error ? e.message : '폴더 생성 실패', 'error');
+      showToast(e instanceof Error ? e.message : '이동 실패', 'error');
     }
   };
 
-  // Enqueue files from file/folder picker
   const enqueueFileList = (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const dropped = Array.from(files).map((file) => ({
@@ -426,13 +624,33 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
     uploadQueue.enqueue(nodeId, currentPath, dropped, conflictPolicy);
   };
 
-  // Row selection handler (single / Ctrl toggle / Shift range)
-  const handleRowClick = (
-    e: React.MouseEvent,
-    entry: FileEntry,
-    index: number
-  ) => {
+  const isTouchOrMobile = () =>
+    window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
+
+  const togglePathSelection = (path: string, index: number) => {
+    const next = new Set(selectedPaths);
+    if (next.has(path)) next.delete(path);
+    else next.add(path);
+    setSelectedPaths(next);
+    setLastSelectedIdx(index);
+  };
+
+  const handleRowClick = (e: React.MouseEvent, entry: FileEntry, index: number) => {
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
     if (renamingPath === entry.path) return;
+    if (selectMode) {
+      togglePathSelection(entry.path, index);
+      return;
+    }
+    if (isTouchOrMobile() && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      setSelectedPaths(new Set([entry.path]));
+      setLastSelectedIdx(index);
+      void handleOpen(entry);
+      return;
+    }
     if (e.shiftKey && lastSelectedIdx !== null) {
       const start = Math.min(lastSelectedIdx, index);
       const end = Math.max(lastSelectedIdx, index);
@@ -442,21 +660,29 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
       }
       setSelectedPaths(next);
     } else if (e.ctrlKey || e.metaKey) {
-      const next = new Set(selectedPaths);
-      if (next.has(entry.path)) next.delete(entry.path);
-      else next.add(entry.path);
-      setSelectedPaths(next);
-      setLastSelectedIdx(index);
+      togglePathSelection(entry.path, index);
     } else {
       setSelectedPaths(new Set([entry.path]));
       setLastSelectedIdx(index);
     }
   };
 
-  // Keyboard shortcuts (F2, Delete, Ctrl+C/X/V/A, Arrows, Enter, Escape)
+  // Keyboard shortcuts
+  const anyModalOpen = Boolean(
+    editingPath ||
+      composePath ||
+      renamingPath ||
+      previewEntry ||
+      showMkdirModal ||
+      deleteTargetPaths ||
+      showTrashModal ||
+      sharePath ||
+      transferSourcePath
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (editingPath || composePath || renamingPath) return;
+      if (anyModalOpen) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -469,7 +695,6 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
       }
 
       const mod = e.ctrlKey || e.metaKey;
-
       if (mod && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         setSelectedPaths(new Set(visibleEntries.map((x) => x.path)));
@@ -499,11 +724,12 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
       }
       if (e.key === 'Delete' && selectedPaths.size > 0) {
         e.preventDefault();
-        void handleDeleteSelected();
+        openDeleteConfirm();
         return;
       }
       if (e.key === 'Escape') {
         setSelectedPaths(new Set());
+        setSelectMode(false);
         setContextMenu(null);
         return;
       }
@@ -516,7 +742,7 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
         }
         return;
       }
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && viewMode === 'list') {
         if (visibleEntries.length === 0) return;
         e.preventDefault();
         const delta = e.key === 'ArrowDown' ? 1 : -1;
@@ -527,7 +753,6 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
         const nextEntry = visibleEntries[nextIdx];
         setSelectedPaths(new Set([nextEntry.path]));
         setLastSelectedIdx(nextIdx);
-        // Ensure focused row stays visible in virtual scroll container
         const sc = scrollContainerRef.current;
         if (sc) {
           const rowTop = nextIdx * ROW_HEIGHT;
@@ -543,43 +768,46 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    editingPath,
-    composePath,
-    renamingPath,
+    anyModalOpen,
     visibleEntries,
     selectedPaths,
     lastSelectedIdx,
+    viewMode,
     handleCopy,
     handleCut,
     handlePaste,
-    handleDeleteSelected,
+    openDeleteConfirm,
     handleOpen,
     startInlineRename,
   ]);
 
-  // Drag & Drop handlers
-  const onDragEnter = (e: React.DragEvent) => {
+  // External file drag & drop handlers
+  const onContainerDragEnter = (e: React.DragEvent) => {
+    if (internalDragPaths) return;
     e.preventDefault();
     dragCounterRef.current++;
     if (e.dataTransfer.types.includes('Files')) {
-      setIsDragging(true);
+      setIsExternalDragging(true);
     }
   };
-  const onDragLeave = (e: React.DragEvent) => {
+  const onContainerDragLeave = (e: React.DragEvent) => {
+    if (internalDragPaths) return;
     e.preventDefault();
     dragCounterRef.current--;
     if (dragCounterRef.current <= 0) {
       dragCounterRef.current = 0;
-      setIsDragging(false);
+      setIsExternalDragging(false);
     }
   };
-  const onDragOver = (e: React.DragEvent) => {
+  const onContainerDragOver = (e: React.DragEvent) => {
+    if (internalDragPaths) return;
     e.preventDefault();
   };
-  const onDrop = async (e: React.DragEvent) => {
+  const onContainerDrop = async (e: React.DragEvent) => {
+    if (internalDragPaths) return;
     e.preventDefault();
     dragCounterRef.current = 0;
-    setIsDragging(false);
+    setIsExternalDragging(false);
     try {
       const dropped = await extractDroppedFiles(e.dataTransfer);
       if (dropped.length === 0) return;
@@ -592,22 +820,76 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
 
   const segments = currentPath.split('/').filter(Boolean);
   const nodeTransfers = transfers.filter((t) => t.nodeId === nodeId);
+  const hasOtherNodes = nodes.filter((n) => n.id !== nodeId && n.online).length > 0;
 
   return (
     <div
       className="relative flex flex-col h-full select-none"
-      onDragEnter={onDragEnter}
-      onDragLeave={onDragLeave}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
+      onDragEnter={onContainerDragEnter}
+      onDragLeave={onContainerDragLeave}
+      onDragOver={onContainerDragOver}
+      onDrop={onContainerDrop}
     >
-      {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800 bg-slate-900/60">
-        {/* Breadcrumbs */}
-        <div className="flex items-center gap-0.5 text-sm overflow-x-auto min-w-0">
+      {/* Hidden File, Folder & Mobile Camera inputs */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          enqueueFileList(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(e) => {
+          enqueueFileList(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        {...({ webkitdirectory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+        className="hidden"
+        onChange={(e) => {
+          enqueueFileList(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Top Toolbar (Clean 2-group layout) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 md:px-4 py-2 border-b border-slate-800 bg-slate-900/60">
+        {/* Breadcrumbs (also drop targets for internal drag-move!) */}
+        <div className="flex items-center gap-0.5 text-xs md:text-sm overflow-x-auto min-w-0">
           <button
-            onClick={() => loadDir('/')}
-            className="flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-800 text-slate-300 shrink-0"
+            onClick={() => void loadDir('/')}
+            onDragOver={(e) => {
+              if (!internalDragPaths) return;
+              e.preventDefault();
+              setDropTargetPath('/');
+            }}
+            onDragLeave={() => setDropTargetPath(null)}
+            onDrop={(e) => {
+              if (!internalDragPaths) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const src = internalDragPaths;
+              setInternalDragPaths(null);
+              setDropTargetPath(null);
+              void handleInternalMove(src, '/');
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded shrink-0 transition-colors ${
+              dropTargetPath === '/'
+                ? 'bg-blue-600 text-white'
+                : 'hover:bg-slate-800 text-slate-300'
+            }`}
           >
             <Home className="w-4 h-4" />
             <span>root</span>
@@ -618,121 +900,183 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
               <React.Fragment key={segPath}>
                 <ChevronRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                 <button
-                  onClick={() => loadDir(segPath)}
-                  className="px-2 py-1 rounded hover:bg-slate-800 text-slate-200 truncate max-w-[160px]"
+                  onClick={() => void loadDir(segPath)}
+                  onDragOver={(e) => {
+                    if (!internalDragPaths) return;
+                    e.preventDefault();
+                    setDropTargetPath(segPath);
+                  }}
+                  onDragLeave={() => setDropTargetPath(null)}
+                  onDrop={(e) => {
+                    if (!internalDragPaths) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const src = internalDragPaths;
+                    setInternalDragPaths(null);
+                    setDropTargetPath(null);
+                    void handleInternalMove(src, segPath);
+                  }}
+                  className={`px-2 py-1 rounded truncate max-w-[140px] transition-colors ${
+                    dropTargetPath === segPath
+                      ? 'bg-blue-600 text-white'
+                      : 'hover:bg-slate-800 text-slate-200'
+                  }`}
                 >
                   {seg}
                 </button>
               </React.Fragment>
             );
           })}
+          {onPinPath && currentPath !== '/' && (
+            <button
+              onClick={() => {
+                onPinPath(currentPath);
+                showToast(`'${currentPath}' 경로를 사이드바에 고정했습니다.`);
+              }}
+              className="p-1 ml-1 rounded hover:bg-slate-800 text-slate-500 hover:text-amber-400 shrink-0"
+              title="현재 폴더 사이드바 즐겨찾기 고정"
+            >
+              <Pin className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Right Controls */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Search */}
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+        <div className="flex items-center gap-1.5">
+          {/* Search + Recursive toggle */}
+          <div className="relative flex items-center">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 pointer-events-none" />
             <input
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="필터..."
-              className="w-36 sm:w-44 pl-8 pr-6 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-800 text-slate-200 focus:outline-none focus:border-blue-500"
+              placeholder={recursiveSearch ? '하위 폴더 검색 (.ext 가능)' : '필터...'}
+              className="w-32 sm:w-44 pl-8 pr-12 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-800 text-slate-200 focus:outline-none focus:border-blue-500"
             />
             {searchInput && (
               <button
                 onClick={() => setSearchInput('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                className="absolute right-7 text-slate-500 hover:text-slate-300"
               >
                 <X className="w-3 h-3" />
               </button>
             )}
+            <button
+              onClick={() => setRecursiveSearch((r) => !r)}
+              className={`absolute right-1.5 p-1 rounded ${
+                recursiveSearch
+                  ? 'bg-blue-600/30 text-blue-300'
+                  : 'text-slate-500 hover:text-slate-300'
+              }`}
+              title="하위 폴더 재귀 검색 켜기/끄기"
+            >
+              <FolderSearch className="w-3.5 h-3.5" />
+            </button>
           </div>
 
-          {/* Conflict Policy */}
-          <select
-            value={conflictPolicy}
-            onChange={(e) => setConflictPolicy(e.target.value as ConflictPolicy)}
-            title="파일명 충돌 시 처리 정책"
-            className="px-2 py-1.5 text-xs rounded-lg bg-slate-950 border border-slate-800 text-slate-300 focus:outline-none focus:border-blue-500"
-          >
-            <option value="rename">충돌 시: 자동 이름변경</option>
-            <option value="overwrite">충돌 시: 덮어쓰기</option>
-            <option value="skip">충돌 시: 건너뛰기</option>
-          </select>
-
-          {/* File & Folder pickers */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              enqueueFileList(e.target.files);
-              e.target.value = '';
-            }}
-          />
-          <input
-            ref={folderInputRef}
-            type="file"
-            multiple
-            {...({ webkitdirectory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
-            className="hidden"
-            onChange={(e) => {
-              enqueueFileList(e.target.files);
-              e.target.value = '';
-            }}
-          />
-
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg bg-blue-600 hover:bg-blue-500 font-medium"
-            title="파일 업로드 (청크 지원)"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>파일</span>
-          </button>
-          <button
-            onClick={() => folderInputRef.current?.click()}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-            title="폴더 업로드"
-          >
-            <FolderUp className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">폴더</span>
-          </button>
-          <button
-            onClick={handleMkdir}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-            title="새 폴더"
-          >
-            <FolderPlus className="w-4 h-4" />
-          </button>
-
-          {clipboard && clipboard.sourceNodeId === nodeId && (
+          {/* Unified "+ New / Upload" Dropdown */}
+          <div ref={newMenuRef} className="relative">
             <button
-              onClick={handlePaste}
-              className="flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-medium"
-              title="붙여넣기 (Ctrl+V)"
+              onClick={() => setShowNewMenu((s) => !s)}
+              className="flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-medium"
             >
-              <ClipboardPaste className="w-3.5 h-3.5" />
-              <span>붙여넣기 ({clipboard.paths.length})</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">새로 만들기</span>
+              <ChevronDown className="w-3 h-3" />
             </button>
-          )}
 
-          {selectedPaths.size > 0 && (
-            <button
-              onClick={handleDeleteSelected}
-              className="flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-lg bg-red-900/70 hover:bg-red-800 text-red-200"
-              title="선택 삭제 (Del)"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>{selectedPaths.size}</span>
-            </button>
-          )}
+            {showNewMenu && (
+              <div className="absolute right-0 mt-1.5 z-40 w-52 py-1.5 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl text-xs">
+                <button
+                  onClick={() => {
+                    setShowNewMenu(false);
+                    fileInputRef.current?.click();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-slate-200 hover:bg-slate-800"
+                >
+                  <Upload className="w-4 h-4 text-blue-400" />
+                  <span>파일 업로드 (청크 지원)</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setShowNewMenu(false);
+                    folderInputRef.current?.click();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-slate-200 hover:bg-slate-800"
+                >
+                  <FolderUp className="w-4 h-4 text-emerald-400" />
+                  <span>폴더 업로드</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setShowNewMenu(false);
+                    setShowMkdirModal(true);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-slate-200 hover:bg-slate-800"
+                >
+                  <FolderPlus className="w-4 h-4 text-amber-400" />
+                  <span>새 폴더 만들기</span>
+                </button>
+                <div className="my-1 border-t border-slate-800" />
+                <div className="px-3 py-1.5">
+                  <div className="text-[10px] text-slate-500 mb-1">중복 파일명 정책</div>
+                  <select
+                    value={conflictPolicy}
+                    onChange={(e) => setConflictPolicy(e.target.value as ConflictPolicy)}
+                    className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-slate-200"
+                  >
+                    <option value="rename">자동 이름변경 (1)</option>
+                    <option value="overwrite">덮어쓰기</option>
+                    <option value="skip">건너뛰기</option>
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
 
+          {/* Mobile / Checkbox Select Mode Toggle */}
           <button
-            onClick={() => loadDir(currentPath)}
+            onClick={() => {
+              setSelectMode((m) => {
+                if (m) setSelectedPaths(new Set());
+                return !m;
+              });
+            }}
+            className={`p-1.5 rounded-lg transition-colors ${
+              selectMode
+                ? 'bg-blue-600/30 text-blue-300 border border-blue-500/40'
+                : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+            }`}
+            title="다중 선택 모드 (체크박스)"
+          >
+            <CheckSquare className="w-4 h-4" />
+          </button>
+
+          {/* List / Grid View Toggle */}
+          <button
+            onClick={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
+            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+            title={viewMode === 'list' ? '그리드(썸네일) 보기' : '리스트 보기'}
+          >
+            {viewMode === 'list' ? (
+              <LayoutGrid className="w-4 h-4" />
+            ) : (
+              <List className="w-4 h-4" />
+            )}
+          </button>
+
+          {/* Trash */}
+          <button
+            onClick={() => setShowTrashModal(true)}
+            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-red-300"
+            title="휴지통"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+
+          {/* Refresh */}
+          <button
+            onClick={() => void loadDir(currentPath)}
             className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
             title="새로고침"
           >
@@ -741,12 +1085,98 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
         </div>
       </div>
 
+      {/* Contextual Selection / Clipboard Action Bar */}
+      {(selectedPaths.size > 0 || (clipboard && clipboard.sourceNodeId === nodeId)) && (
+        <div className="px-4 py-1.5 bg-blue-950/50 border-b border-blue-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-blue-200 font-medium">
+            {selectedPaths.size > 0 ? (
+              <>
+                <span>{selectedPaths.size}개 선택됨</span>
+                <button
+                  onClick={() => setSelectedPaths(new Set())}
+                  className="text-[11px] text-blue-400 hover:text-blue-200 underline"
+                >
+                  해제
+                </button>
+              </>
+            ) : (
+              <span className="text-emerald-300">
+                클립보드: {clipboard?.paths.length}개 ({clipboard?.mode === 'copy' ? '복사' : '이동'} 대기)
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {selectedPaths.size > 0 && (
+              <>
+                <button
+                  onClick={() => void handleDownloadZip()}
+                  className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300"
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  <span>ZIP</span>
+                </button>
+                <button
+                  onClick={handleCopy}
+                  className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">복사</span>
+                </button>
+                <button
+                  onClick={handleCut}
+                  className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">이동</span>
+                </button>
+                <button
+                  onClick={openDeleteConfirm}
+                  className="flex items-center gap-1 px-2 py-1 rounded bg-red-900/80 hover:bg-red-800 text-red-100"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>삭제</span>
+                </button>
+              </>
+            )}
+            {clipboard && clipboard.sourceNodeId === nodeId && (
+              <button
+                onClick={() => void handlePaste()}
+                className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5" />
+                <span>여기에 붙여넣기</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Recursive search indicator */}
+      {recursiveSearch && searchQuery && (
+        <div className="px-4 py-1.5 bg-slate-900/80 border-b border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
+          <span>
+            하위 폴더 검색 결과: <b className="text-slate-200">{visibleEntries.length}건</b>
+            {searchTruncated && ' (상위 500건만 표시됨)'}
+          </span>
+          <button
+            onClick={() => {
+              setSearchInput('');
+              setRecursiveSearch(false);
+            }}
+            className="text-blue-400 hover:underline"
+          >
+            검색 종료
+          </button>
+        </div>
+      )}
+
       {/* Error banner */}
       {error && (
         <div className="mx-4 mt-3 p-2.5 rounded-lg bg-red-950/60 border border-red-800 text-red-300 text-xs flex items-center justify-between">
           <span>{error}</span>
           <button
-            onClick={() => loadDir(currentPath)}
+            onClick={() => void loadDir(currentPath)}
             className="px-2 py-1 rounded bg-red-900/60 hover:bg-red-800 text-red-100"
           >
             재시도
@@ -754,71 +1184,131 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
         </div>
       )}
 
-      {/* Column Header */}
-      <div className="grid grid-cols-[1fr_90px_90px] md:grid-cols-[1fr_100px_160px_110px] items-center px-4 py-2 text-[11px] font-semibold uppercase text-slate-400 bg-slate-900/50 border-b border-slate-800">
-        <button
-          onClick={() => toggleSort('name')}
-          className="flex items-center gap-1 text-left hover:text-slate-200"
-        >
-          <span>이름 ({visibleEntries.length})</span>
-          {sortField === 'name' &&
-            (sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
-        </button>
-        <button
-          onClick={() => toggleSort('size')}
-          className="flex items-center gap-1 text-left hover:text-slate-200"
-        >
-          <span>크기</span>
-          {sortField === 'size' &&
-            (sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
-        </button>
-        <button
-          onClick={() => toggleSort('modTime')}
-          className="hidden md:flex items-center gap-1 text-left hover:text-slate-200"
-        >
-          <span>수정일</span>
-          {sortField === 'modTime' &&
-            (sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
-        </button>
-        <div className="text-right">작업</div>
-      </div>
+      {/* Column Header (List view only) */}
+      {viewMode === 'list' && (
+        <div className="grid grid-cols-[1fr_48px] md:grid-cols-[1fr_100px_160px_124px] items-center px-4 py-2 text-[11px] font-semibold uppercase text-slate-400 bg-slate-900/50 border-b border-slate-800">
+          <button
+            onClick={() => toggleSort('name')}
+            className="flex items-center gap-1 text-left hover:text-slate-200"
+          >
+            <span>이름 ({visibleEntries.length})</span>
+            {sortField === 'name' &&
+              (sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+          </button>
+          <button
+            onClick={() => toggleSort('size')}
+            className="hidden md:flex items-center gap-1 text-left hover:text-slate-200"
+          >
+            <span>크기</span>
+            {sortField === 'size' &&
+              (sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+          </button>
+          <button
+            onClick={() => toggleSort('modTime')}
+            className="hidden md:flex items-center gap-1 text-left hover:text-slate-200"
+          >
+            <span>수정일</span>
+            {sortField === 'modTime' &&
+              (sortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+          </button>
+          <div className="text-right">작업</div>
+        </div>
+      )}
 
-      {/* Virtualized File List */}
+      {/* Main Scroll Area (with Pull-to-refresh on mobile) */}
       <div
         ref={scrollContainerRef}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onTouchStart={(e) => {
+          if (scrollContainerRef.current && scrollContainerRef.current.scrollTop <= 0 && e.touches.length === 1) {
+            pullStartYRef.current = e.touches[0].clientY;
+          } else {
+            pullStartYRef.current = null;
+          }
+        }}
+        onTouchMove={(e) => {
+          if (pullStartYRef.current === null || e.touches.length !== 1) return;
+          const dy = e.touches[0].clientY - pullStartYRef.current;
+          if (dy > 10 && scrollContainerRef.current && scrollContainerRef.current.scrollTop <= 0) {
+            setPullDist(Math.min(90, dy * 0.55));
+          } else {
+            setPullDist(0);
+          }
+        }}
+        onTouchEnd={() => {
+          if (pullDist >= 56) {
+            void loadDir(currentPath);
+          }
+          pullStartYRef.current = null;
+          setPullDist(0);
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           setContextMenu({ x: e.clientX, y: e.clientY, entry: null });
         }}
         className="flex-1 overflow-y-auto relative"
       >
-        {/* Parent directory row */}
-        {currentPath !== '/' && (
+        {/* Pull-to-refresh indicator */}
+        {pullDist > 0 && (
           <div
-            onDoubleClick={() => {
-              const parent = '/' + segments.slice(0, -1).join('/');
-              void loadDir(parent);
-            }}
+            style={{ height: pullDist }}
+            className="flex items-center justify-center gap-2 text-xs text-blue-300 bg-slate-900/70 border-b border-slate-800 transition-all"
+          >
+            <RefreshCw className={`w-4 h-4 ${pullDist >= 56 ? 'animate-spin' : ''}`} />
+            <span>{pullDist >= 56 ? '놓으면 새로고침' : '당겨서 새로고침'}</span>
+          </div>
+        )}
+        {/* Parent directory row */}
+        {currentPath !== '/' && !(recursiveSearch && searchQuery) && (
+          <div
             onClick={() => {
               const parent = '/' + segments.slice(0, -1).join('/');
               void loadDir(parent);
             }}
+            onDragOver={(e) => {
+              if (!internalDragPaths) return;
+              e.preventDefault();
+              setDropTargetPath('..');
+            }}
+            onDragLeave={() => setDropTargetPath(null)}
+            onDrop={(e) => {
+              if (!internalDragPaths) return;
+              e.preventDefault();
+              e.stopPropagation();
+              const parent = '/' + segments.slice(0, -1).join('/');
+              const src = internalDragPaths;
+              setInternalDragPaths(null);
+              setDropTargetPath(null);
+              void handleInternalMove(src, parent);
+            }}
             style={{ height: ROW_HEIGHT }}
-            className="flex items-center gap-2.5 px-4 border-b border-slate-800/60 hover:bg-slate-800/40 cursor-pointer text-sm text-slate-300"
+            className={`flex items-center gap-2.5 px-4 border-b border-slate-800/60 cursor-pointer text-sm text-slate-300 ${
+              dropTargetPath === '..' ? 'bg-blue-600/30' : 'hover:bg-slate-800/40'
+            }`}
           >
             <Folder className="w-4 h-4 text-amber-400" />
             <span>..</span>
           </div>
         )}
 
-        {visibleEntries.length === 0 && !loading ? (
+        {/* Skeleton Loading */}
+        {loading && entries.length === 0 ? (
+          <div className="p-4 space-y-2.5">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-9 rounded-lg bg-slate-900/90 border border-slate-800/60 animate-pulse"
+              />
+            ))}
+          </div>
+        ) : visibleEntries.length === 0 ? (
           <div className="py-16 text-center text-sm text-slate-500">
             {searchQuery
               ? '검색 결과가 없습니다.'
               : '빈 디렉터리입니다. 파일이나 폴더를 여기에 드래그해서 업로드하세요.'}
           </div>
-        ) : (
+        ) : viewMode === 'list' ? (
+          /* Virtualized List View */
           <div style={{ height: totalHeight, position: 'relative' }}>
             {windowedEntries.map((entry, idx) => {
               const realIdx = startIndex + idx;
@@ -828,10 +1318,42 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
                 clipboard.sourceNodeId === nodeId &&
                 clipboard.paths.includes(entry.path);
               const isRenaming = renamingPath === entry.path;
+              const isDropTarget = dropTargetPath === entry.path && entry.isDir;
 
               return (
                 <div
                   key={entry.path}
+                  draggable={!isRenaming}
+                  onDragStart={(e) => {
+                    const dragList = selectedPaths.has(entry.path)
+                      ? Array.from(selectedPaths)
+                      : [entry.path];
+                    setInternalDragPaths(dragList);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', entry.path);
+                  }}
+                  onDragEnd={() => {
+                    setInternalDragPaths(null);
+                    setDropTargetPath(null);
+                  }}
+                  onDragOver={(e) => {
+                    if (!internalDragPaths || !entry.isDir) return;
+                    if (internalDragPaths.includes(entry.path)) return;
+                    e.preventDefault();
+                    setDropTargetPath(entry.path);
+                  }}
+                  onDragLeave={() => {
+                    if (dropTargetPath === entry.path) setDropTargetPath(null);
+                  }}
+                  onDrop={(e) => {
+                    if (!internalDragPaths || !entry.isDir) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const src = internalDragPaths;
+                    setInternalDragPaths(null);
+                    setDropTargetPath(null);
+                    void handleInternalMove(src, entry.path);
+                  }}
                   style={{
                     position: 'absolute',
                     top: realIdx * ROW_HEIGHT,
@@ -840,7 +1362,34 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
                     height: ROW_HEIGHT,
                   }}
                   onClick={(e) => handleRowClick(e, entry, realIdx)}
-                  onDoubleClick={() => handleOpen(entry)}
+                  onDoubleClick={() => void handleOpen(entry)}
+                  onTouchStart={() => {
+                    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+                    longPressTriggeredRef.current = false;
+                    longPressTimerRef.current = setTimeout(() => {
+                      longPressTriggeredRef.current = true;
+                      if (navigator.vibrate) navigator.vibrate(15);
+                      setSelectMode(true);
+                      setSelectedPaths((prev) => {
+                        const next = new Set(prev);
+                        next.add(entry.path);
+                        return next;
+                      });
+                      setLastSelectedIdx(realIdx);
+                    }, 450);
+                  }}
+                  onTouchMove={() => {
+                    if (longPressTimerRef.current) {
+                      clearTimeout(longPressTimerRef.current);
+                      longPressTimerRef.current = null;
+                    }
+                  }}
+                  onTouchEnd={() => {
+                    if (longPressTimerRef.current) {
+                      clearTimeout(longPressTimerRef.current);
+                      longPressTimerRef.current = null;
+                    }
+                  }}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -850,19 +1399,32 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
                     }
                     setContextMenu({ x: e.clientX, y: e.clientY, entry });
                   }}
-                  className={`grid grid-cols-[1fr_90px_90px] md:grid-cols-[1fr_100px_160px_110px] items-center px-4 border-b border-slate-800/50 text-sm transition-colors group ${
-                    isSelected
+                  className={`grid grid-cols-[1fr_48px] md:grid-cols-[1fr_100px_160px_124px] items-center px-3 md:px-4 border-b border-slate-800/50 text-sm transition-colors group ${
+                    isDropTarget
+                      ? 'bg-blue-600/35 ring-1 ring-inset ring-blue-400 text-white'
+                      : isSelected
                       ? 'bg-blue-600/20 text-white'
                       : 'hover:bg-slate-800/40 text-slate-200'
                   } ${isCut ? 'opacity-45' : ''}`}
                 >
-                  {/* Name / Inline Rename */}
+                  {/* Name / Mobile 2-line metadata / Inline Rename */}
                   <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                    {entry.isDir ? (
-                      <Folder className="w-4 h-4 text-amber-400 shrink-0" />
-                    ) : (
-                      <FileText className="w-4 h-4 text-slate-400 shrink-0" />
+                    {selectMode && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          togglePathSelection(entry.path, realIdx);
+                        }}
+                        className="text-blue-400 shrink-0 p-1"
+                      >
+                        {isSelected ? (
+                          <CheckSquare className="w-4 h-4" />
+                        ) : (
+                          <Square className="w-4 h-4 text-slate-500" />
+                        )}
+                      </button>
                     )}
+                    <FileTypeIcon name={entry.name} isDir={entry.isDir} />
                     {isRenaming ? (
                       <input
                         ref={renameInputRef}
@@ -878,48 +1440,64 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
                         className="flex-1 min-w-0 px-2 py-0.5 text-sm bg-slate-950 border border-blue-500 rounded text-white focus:outline-none"
                       />
                     ) : (
-                      <span className="truncate" title={entry.name}>
-                        {entry.name}
-                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate" title={entry.name}>
+                          {entry.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate md:hidden">
+                          {entry.isDir ? '폴더' : formatBytes(entry.size)} ·{' '}
+                          {new Date(entry.modTime).toLocaleDateString()}
+                        </div>
+                        {recursiveSearch && searchQuery && (
+                          <div className="hidden md:block text-[10px] text-slate-500 truncate">
+                            {entry.path}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
 
-                  {/* Size */}
-                  <div className="font-mono text-xs text-slate-400">
+                  {/* Size (Desktop) */}
+                  <div className="hidden md:block font-mono text-xs text-slate-400">
                     {entry.isDir ? '-' : formatBytes(entry.size)}
                   </div>
 
-                  {/* ModTime */}
+                  {/* ModTime (Desktop) */}
                   <div className="hidden md:block text-xs text-slate-400 truncate">
                     {new Date(entry.modTime).toLocaleString()}
                   </div>
 
-                  {/* Quick Hover Actions */}
-                  <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                    {!entry.isDir && isComposeFile(entry.name) && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void runComposeAction(entry.path, 'up');
-                        }}
-                        className="p-1 rounded hover:bg-slate-700 text-purple-400"
-                        title="Compose 배포"
-                      >
-                        <Rocket className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {!entry.isDir && (
-                      <>
+                  {/* Quick Actions (44x44 touch target on mobile) */}
+                  <div className="flex items-center justify-end gap-0.5">
+                    <div className="hidden md:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                      {!entry.isDir && isComposeFile(entry.name) && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            void handleOpen(entry);
+                            void runComposeAction(entry.path, 'up');
                           }}
-                          className="p-1 rounded hover:bg-slate-700 text-slate-400 hover:text-blue-400"
-                          title="편집"
+                          className="p-1 rounded hover:bg-slate-700 text-purple-400"
+                          title="Compose 배포"
                         >
-                          <FileCode2 className="w-3.5 h-3.5" />
+                          <Rocket className="w-3.5 h-3.5" />
                         </button>
+                      )}
+                      {!entry.isDir &&
+                        ['image', 'pdf', 'video', 'audio'].includes(
+                          getPreviewKind(entry.name, false)
+                        ) && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPreviewEntry(entry);
+                            }}
+                            className="p-1 rounded hover:bg-slate-700 text-emerald-400"
+                            title="미리보기"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      {!entry.isDir && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -930,9 +1508,124 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
                         >
                           <Download className="w-3.5 h-3.5" />
                         </button>
-                      </>
+                      )}
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setSelectedPaths(new Set([entry.path]));
+                        setLastSelectedIdx(realIdx);
+                        setContextMenu({ x: rect.left, y: rect.bottom + 4, entry });
+                      }}
+                      className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:p-1.5 flex items-center justify-center rounded hover:bg-slate-700 text-slate-400 hover:text-slate-100"
+                      title="더보기"
+                      aria-label="더보기"
+                    >
+                      <MoreVertical className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          /* Grid / Lightweight Thumbnail View (with desktop drag-move) */
+          <div className="p-3 md:p-4 pb-24 md:pb-6 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+            {visibleEntries.map((entry, idx) => {
+              const isSelected = selectedPaths.has(entry.path);
+              const isImg = getPreviewKind(entry.name, entry.isDir) === 'image';
+              const isDropTarget = dropTargetPath === entry.path && entry.isDir;
+
+              return (
+                <div
+                  key={entry.path}
+                  draggable
+                  onDragStart={(e) => {
+                    const dragList = selectedPaths.has(entry.path)
+                      ? Array.from(selectedPaths)
+                      : [entry.path];
+                    setInternalDragPaths(dragList);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', entry.path);
+                  }}
+                  onDragEnd={() => {
+                    setInternalDragPaths(null);
+                    setDropTargetPath(null);
+                  }}
+                  onDragOver={(e) => {
+                    if (!internalDragPaths || !entry.isDir) return;
+                    if (internalDragPaths.includes(entry.path)) return;
+                    e.preventDefault();
+                    setDropTargetPath(entry.path);
+                  }}
+                  onDragLeave={() => {
+                    if (dropTargetPath === entry.path) setDropTargetPath(null);
+                  }}
+                  onDrop={(e) => {
+                    if (!internalDragPaths || !entry.isDir) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const src = internalDragPaths;
+                    setInternalDragPaths(null);
+                    setDropTargetPath(null);
+                    void handleInternalMove(src, entry.path);
+                  }}
+                  onClick={(e) => handleRowClick(e, entry, idx)}
+                  onDoubleClick={() => void handleOpen(entry)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!selectedPaths.has(entry.path)) {
+                      setSelectedPaths(new Set([entry.path]));
+                      setLastSelectedIdx(idx);
+                    }
+                    setContextMenu({ x: e.clientX, y: e.clientY, entry });
+                  }}
+                  className={`relative group rounded-xl border p-2.5 flex flex-col gap-2 cursor-pointer transition-colors ${
+                    isDropTarget
+                      ? 'bg-blue-600/30 border-blue-400'
+                      : isSelected
+                      ? 'bg-blue-600/20 border-blue-500/60'
+                      : 'bg-slate-900/60 border-slate-800 hover:border-slate-700 hover:bg-slate-800/50'
+                  }`}
+                >
+                  <div className="h-24 rounded-lg bg-slate-950/80 flex items-center justify-center overflow-hidden">
+                    {isImg ? (
+                      <img
+                        src={api.thumbUrl(nodeId, entry.path, 320)}
+                        alt={entry.name}
+                        loading="lazy"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <FileTypeIcon
+                        name={entry.name}
+                        isDir={entry.isDir}
+                        className="w-10 h-10"
+                      />
                     )}
                   </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-slate-200 truncate" title={entry.name}>
+                      {entry.name}
+                    </div>
+                    <div className="text-[10px] text-slate-500 font-mono">
+                      {entry.isDir ? '폴더' : formatBytes(entry.size)}
+                    </div>
+                  </div>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setSelectedPaths(new Set([entry.path]));
+                      setLastSelectedIdx(idx);
+                      setContextMenu({ x: rect.left, y: rect.bottom + 4, entry });
+                    }}
+                    className="absolute top-2 right-2 p-1 rounded-md bg-slate-900/80 text-slate-300 hover:text-white"
+                  >
+                    <MoreVertical className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               );
             })}
@@ -940,8 +1633,8 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
         )}
       </div>
 
-      {/* Drag & Drop Full Overlay */}
-      {isDragging && (
+      {/* External Drag & Drop Full Overlay */}
+      {isExternalDragging && (
         <div className="absolute inset-0 z-30 bg-blue-950/70 backdrop-blur-[2px] border-2 border-dashed border-blue-400 m-2 rounded-xl flex flex-col items-center justify-center gap-2 pointer-events-none">
           <UploadCloud className="w-12 h-12 text-blue-300" />
           <p className="text-base font-semibold text-blue-100">
@@ -953,20 +1646,29 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
         </div>
       )}
 
-      {/* Toast Notification */}
+      {/* Toast Notification with optional 5s Undo */}
       {toast && (
         <div
-          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-xs font-medium shadow-xl border ${
+          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-xs font-medium shadow-xl border flex items-center gap-3 ${
             toast.type === 'error'
               ? 'bg-red-950/95 border-red-700 text-red-200'
               : 'bg-slate-900/95 border-slate-700 text-slate-100'
           }`}
         >
-          {toast.text}
+          <span>{toast.text}</span>
+          {toast.undoTrashIds && toast.undoTrashIds.length > 0 && (
+            <button
+              onClick={() => void handleUndoTrash(toast.undoTrashIds!)}
+              className="flex items-center gap-1 px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>실행 취소</span>
+            </button>
+          )}
         </div>
       )}
 
-      {/* Right-click Context Menu */}
+      {/* Right-click / More Context Menu */}
       {contextMenu && (
         <ContextMenu
           x={contextMenu.x}
@@ -975,19 +1677,79 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
           selectedCount={selectedPaths.size}
           hasClipboard={Boolean(clipboard && clipboard.sourceNodeId === nodeId)}
           isCompose={Boolean(contextMenu.entry && isComposeFile(contextMenu.entry.name))}
+          canPreview={Boolean(
+            contextMenu.entry &&
+              ['image', 'pdf', 'video', 'audio'].includes(
+                getPreviewKind(contextMenu.entry.name, contextMenu.entry.isDir)
+              )
+          )}
+          hasOtherNodes={hasOtherNodes}
           onClose={() => setContextMenu(null)}
-          onOpen={(entry) => void handleOpen(entry)}
+          onPreview={(entry) => setPreviewEntry(entry)}
+          onOpen={(entry) => void handleOpen(entry, true)}
           onDownload={handleDownload}
+          onDownloadZip={() => void handleDownloadZip()}
+          onShare={(entry) => setSharePath(entry.path)}
+          onTransferNode={(entry) => setTransferSourcePath(entry.path)}
           onCompose={(entry) => void runComposeAction(entry.path, 'up')}
           onRename={startInlineRename}
           onCopy={handleCopy}
           onCut={handleCut}
           onPaste={() => void handlePaste()}
-          onDelete={() => void handleDeleteSelected()}
+          onDelete={openDeleteConfirm}
         />
       )}
 
-      {/* Resumable Transfer Queue Drawer */}
+      {/* Mobile Thumb-Zone FAB (Floating Action Button) */}
+      <div
+        className={`md:hidden fixed right-4 z-30 flex flex-col items-end gap-2.5 pb-[env(safe-area-inset-bottom)] ${
+          nodeTransfers.length > 0 ? 'bottom-20' : 'bottom-5'
+        }`}
+      >
+        {fabOpen && (
+          <div className="flex flex-col items-end gap-2">
+            <button
+              onClick={() => {
+                setFabOpen(false);
+                cameraInputRef.current?.click();
+              }}
+              className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-slate-900 border border-slate-700 shadow-xl text-xs font-medium text-slate-100 active:bg-slate-800"
+            >
+              <Camera className="w-4 h-4 text-emerald-400" />
+              <span>카메라 촬영 업로드</span>
+            </button>
+            <button
+              onClick={() => {
+                setFabOpen(false);
+                fileInputRef.current?.click();
+              }}
+              className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-slate-900 border border-slate-700 shadow-xl text-xs font-medium text-slate-100 active:bg-slate-800"
+            >
+              <Upload className="w-4 h-4 text-blue-400" />
+              <span>사진 · 파일 업로드</span>
+            </button>
+            <button
+              onClick={() => {
+                setFabOpen(false);
+                setShowMkdirModal(true);
+              }}
+              className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-slate-900 border border-slate-700 shadow-xl text-xs font-medium text-slate-100 active:bg-slate-800"
+            >
+              <FolderPlus className="w-4 h-4 text-amber-400" />
+              <span>새 폴더 만들기</span>
+            </button>
+          </div>
+        )}
+        <button
+          onClick={() => setFabOpen((o) => !o)}
+          aria-label="빠른 업로드 및 생성"
+          className="w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-500 active:scale-95 text-white shadow-2xl flex items-center justify-center transition-transform"
+        >
+          <Plus className={`w-6 h-6 transition-transform ${fabOpen ? 'rotate-45' : ''}`} />
+        </button>
+      </div>
+
+      {/* Transfer Queue Drawer */}
       <TransferDrawer
         items={nodeTransfers}
         onPause={(id) => uploadQueue.pause(id)}
@@ -996,6 +1758,73 @@ export const FileBrowser: React.FC<Props> = ({ nodeId }) => {
         onCancel={(id) => uploadQueue.cancel(id)}
         onClearFinished={() => uploadQueue.clearFinished()}
       />
+
+      {/* Lightbox Preview Modal */}
+      {previewEntry && (
+        <PreviewModal
+          nodeId={nodeId}
+          entries={visibleEntries}
+          current={previewEntry}
+          onSelect={setPreviewEntry}
+          onDownload={handleDownload}
+          onShare={(e) => {
+            setPreviewEntry(null);
+            setSharePath(e.path);
+          }}
+          onClose={() => setPreviewEntry(null)}
+        />
+      )}
+
+      {/* Custom Modals */}
+      {showMkdirModal && (
+        <MkdirModal
+          currentPath={currentPath}
+          onConfirm={async (name) => {
+            const target = currentPath === '/' ? `/${name}` : `${currentPath}/${name}`;
+            await api.mkdir(nodeId, target);
+            void loadDir(currentPath);
+          }}
+          onClose={() => setShowMkdirModal(false)}
+        />
+      )}
+
+      {deleteTargetPaths && (
+        <DeleteConfirmModal
+          paths={deleteTargetPaths}
+          onTrash={() => executeMoveToTrash(deleteTargetPaths)}
+          onPermanent={() => executePermanentDelete(deleteTargetPaths)}
+          onClose={() => setDeleteTargetPaths(null)}
+        />
+      )}
+
+      {showTrashModal && (
+        <TrashModal
+          nodeId={nodeId}
+          onRestored={() => void loadDir(currentPath)}
+          onClose={() => setShowTrashModal(false)}
+        />
+      )}
+
+      {sharePath && (
+        <ShareLinkModal
+          nodeId={nodeId}
+          path={sharePath}
+          onClose={() => setSharePath(null)}
+        />
+      )}
+
+      {transferSourcePath && (
+        <TransferNodeModal
+          sourceNodeId={nodeId}
+          sourcePath={transferSourcePath}
+          nodes={nodes}
+          conflictPolicy={conflictPolicy}
+          onSuccess={(targetName) =>
+            showToast(`'${targetName}' 서버로 파일을 직접 전송했습니다.`)
+          }
+          onClose={() => setTransferSourcePath(null)}
+        />
+      )}
 
       {/* Text Editor Modal */}
       {editingPath && (
