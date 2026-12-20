@@ -116,6 +116,7 @@ func main() {
 
 	// Docker Management API
 	mux.HandleFunc("GET /api/docker/containers", dockerHandler.ListContainers)
+	mux.HandleFunc("POST /api/docker/containers/{id}/update", dockerHandler.UpdateContainer)
 	mux.HandleFunc("POST /api/docker/containers/{id}/{action}", dockerHandler.ContainerAction)
 	mux.HandleFunc("DELETE /api/docker/containers/{id}", dockerHandler.RemoveContainer)
 	mux.HandleFunc("GET /api/docker/containers/{id}/logs", dockerHandler.ContainerLogs)

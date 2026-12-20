@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowUpCircle,
   Box,
   FileText,
   Layers,
@@ -39,6 +40,11 @@ export const DockerManager: React.FC<Props> = ({ nodeId }) => {
 
   // Web terminal modal state
   const [termTarget, setTermTarget] = useState<{ id: string; name: string } | null>(null);
+
+  // Container update modal state
+  const [updateTarget, setUpdateTarget] = useState<{ id: string; name: string } | null>(null);
+  const [updateOutput, setUpdateOutput] = useState('');
+  const [updating, setUpdating] = useState(false);
 
   // Per-container live CPU/RAM stats
   const [statsMap, setStatsMap] = useState<Record<string, ContainerStatSummary>>({});
@@ -122,6 +128,25 @@ export const DockerManager: React.FC<Props> = ({ nodeId }) => {
       alert(e instanceof Error ? e.message : `Failed to ${action}`);
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleUpdateContainer = async (c: DockerContainer) => {
+    const name = c.Names?.[0]?.replace(/^\//, '') || c.Id.slice(0, 12);
+    setUpdateTarget({ id: c.Id, name });
+    setUpdateOutput('');
+    setUpdating(true);
+    try {
+      await api.updateContainer(nodeId, c.Id, (chunk) => {
+        setUpdateOutput((prev) => prev + chunk);
+      });
+      await loadData();
+    } catch (e) {
+      setUpdateOutput(
+        (prev) => prev + `\n[ERROR] ${e instanceof Error ? e.message : '업데이트 실패'}\n`
+      );
+    } finally {
+      setUpdating(false);
     }
   };
 
@@ -296,6 +321,14 @@ export const DockerManager: React.FC<Props> = ({ nodeId }) => {
                           <RotateCw className="w-4 h-4" />
                         </button>
                         <button
+                          disabled={busyId === c.Id || updating}
+                          onClick={() => void handleUpdateContainer(c)}
+                          className="p-1.5 rounded hover:bg-slate-700 text-purple-400 hover:text-purple-300 disabled:opacity-40"
+                          title="최신 이미지로 업데이트"
+                        >
+                          <ArrowUpCircle className="w-4 h-4" />
+                        </button>
+                        <button
                           onClick={() => setLogTarget({ id: c.Id, name })}
                           className="p-1.5 rounded hover:bg-slate-700 text-slate-300 hover:text-white"
                           title="실시간 로그"
@@ -417,6 +450,34 @@ export const DockerManager: React.FC<Props> = ({ nodeId }) => {
           containerName={termTarget.name}
           onClose={() => setTermTarget(null)}
         />
+      )}
+
+      {/* Container Update Output Modal */}
+      {updateTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-3xl h-[65vh] flex flex-col shadow-2xl">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+              <div className="flex items-center gap-2 text-sm font-mono">
+                <ArrowUpCircle className="w-4 h-4 text-purple-400" />
+                <span className="text-slate-100 font-semibold">{updateTarget.name} 업데이트</span>
+                {updating && (
+                  <span className="text-xs px-2 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800">
+                    진행 중...
+                  </span>
+                )}
+              </div>
+              <button
+                onClick={() => setUpdateTarget(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <pre className="flex-1 overflow-auto bg-slate-950 p-4 font-mono text-xs text-slate-300 whitespace-pre-wrap leading-relaxed select-text">
+              {updateOutput || '최신 이미지 확인 중...'}
+            </pre>
+          </div>
+        </div>
       )}
     </div>
   );

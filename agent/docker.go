@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
 	"strings"
 	"time"
 )
@@ -279,4 +281,106 @@ func (h *DockerHandler) RemoveImage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
+}
+
+// UpdateContainer pulls the latest image and recreates the container via one-shot Watchtower,
+// preserving all volumes, env vars, ports, labels, and networks (including self-updates).
+func (h *DockerHandler) UpdateContainer(w http.ResponseWriter, r *http.Request) {
+	id := url.PathEscape(r.PathValue("id"))
+
+	// 1. Inspect target container to get its exact name and ID
+	resp, err := h.client.do(r.Context(), http.MethodGet, fmt.Sprintf("/containers/%s/json", id))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "docker daemon unreachable: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		writeError(w, resp.StatusCode, strings.TrimSpace(string(body)))
+		return
+	}
+
+	var info struct {
+		ID   string `json:"Id"`
+		Name string `json:"Name"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil || info.Name == "" {
+		writeError(w, http.StatusInternalServerError, "failed to inspect container")
+		return
+	}
+	targetName := strings.TrimPrefix(info.Name, "/")
+
+	// Detect if updating the agent itself (hostname matches short container ID)
+	selfHost, _ := os.Hostname()
+	isSelf := selfHost != "" && strings.HasPrefix(info.ID, selfHost)
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	if isSelf {
+		// Launch detached so self-restart does not kill the updater mid-way
+		cmd := exec.Command(
+			"docker", "run", "-d", "--rm",
+			"-v", "/var/run/docker.sock:/var/run/docker.sock",
+			"nickfedor/watchtower:latest",
+			"--run-once", "--cleanup", targetName,
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			_, _ = fmt.Fprintf(w, "[ERROR] 에이전트 자기 업데이트 실행 실패: %v\n%s\n", err, string(out))
+		} else {
+			_, _ = fmt.Fprintf(w, "[INFO] '%s' 에이전트 자기 업데이트를 백그라운드에서 시작했습니다.\n", targetName)
+			_, _ = fmt.Fprintln(w, "[INFO] 최신 이미지가 있으면 약 10~20초 뒤 자동으로 재시작됩니다.")
+		}
+		flusher.Flush()
+		return
+	}
+
+	// Non-self container: run synchronously and stream update logs
+	_, _ = fmt.Fprintf(w, ">>> '%s' 최신 이미지 확인 및 업데이트 시작...\n", targetName)
+	flusher.Flush()
+
+	cmd := exec.CommandContext(
+		r.Context(),
+		"docker", "run", "--rm",
+		"-v", "/var/run/docker.sock:/var/run/docker.sock",
+		"nickfedor/watchtower:latest",
+		"--run-once", "--cleanup", "--log-level", "info", targetName,
+	)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_, _ = fmt.Fprintf(w, "[ERROR] %v\n", err)
+		flusher.Flush()
+		return
+	}
+	cmd.Stderr = cmd.Stdout
+
+	if err := cmd.Start(); err != nil {
+		_, _ = fmt.Fprintf(w, "[ERROR] 업데이트 실행 실패: %v\n", err)
+		flusher.Flush()
+		return
+	}
+
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		_, _ = fmt.Fprintln(w, scanner.Text())
+		flusher.Flush()
+	}
+
+	if err := cmd.Wait(); err != nil {
+		_, _ = fmt.Fprintf(w, "\n[ERROR] 업데이트 중 오류 발생: %v\n", err)
+	} else {
+		_, _ = fmt.Fprintln(w, "\n[DONE] 업데이트 점검이 완료되었습니다.")
+	}
+	flusher.Flush()
 }

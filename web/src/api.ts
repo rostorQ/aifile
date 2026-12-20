@@ -363,6 +363,37 @@ export const api = {
       `/api/nodes/${nodeId}/proxy/docker/containers/${containerId}?force=${force}`,
       { method: 'DELETE' }
     ),
+  updateContainer: async (
+    nodeId: string,
+    containerId: string,
+    onChunk: (text: string) => void
+  ) => {
+    const res = await fetch(
+      `/api/nodes/${nodeId}/proxy/docker/containers/${containerId}/update`,
+      {
+        method: 'POST',
+        credentials: 'include',
+      }
+    );
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const d = await res.json();
+        if (d.error) msg = d.error;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(res.status, msg);
+    }
+    if (!res.body) return;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      onChunk(decoder.decode(value, { stream: true }));
+    }
+  },
   containerLogsUrl: (nodeId: string, containerId: string, tail = 200) =>
     `/api/nodes/${nodeId}/proxy/docker/containers/${containerId}/logs?follow=true&tail=${tail}`,
   listImages: (nodeId: string) =>
