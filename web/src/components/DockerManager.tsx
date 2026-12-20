@@ -1,9 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
   Box,
+  ChevronDown,
+  ChevronRight,
   FileText,
+  FolderKanban,
   Layers,
+  List,
   Play,
   RefreshCw,
   RotateCw,
@@ -27,6 +31,8 @@ interface Props {
 
 export const DockerManager: React.FC<Props> = ({ nodeId }) => {
   const [subTab, setSubTab] = useState<'containers' | 'images'>('containers');
+  const [groupByStack, setGroupByStack] = useState(true);
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [containers, setContainers] = useState<DockerContainer[]>([]);
   const [images, setImages] = useState<DockerImage[]>([]);
   const [loading, setLoading] = useState(false);
@@ -178,224 +184,393 @@ export const DockerManager: React.FC<Props> = ({ nodeId }) => {
     }
   };
 
-  return (
-    <div className="flex flex-col h-full">
-      {/* Sub-header */}
-      <div className="flex items-center justify-between px-5 py-3 border-b border-slate-800 bg-slate-900/60">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setSubTab('containers')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium ${
-              subTab === 'containers'
-                ? 'bg-blue-600 text-white'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+  // Group containers by Docker Compose project (stack) label
+  const groupedContainers = useMemo(() => {
+    const map = new Map<string, DockerContainer[]>();
+    for (const c of containers) {
+      const stack =
+        c.Labels?.['com.docker.compose.project'] ||
+        c.Labels?.['com.docker.stack.namespace'] ||
+        '__standalone__';
+      const arr = map.get(stack) || [];
+      arr.push(c);
+      map.set(stack, arr);
+    }
+    return Array.from(map.entries())
+      .map(([key, list]) => ({
+        key,
+        label: key === '__standalone__' ? '단독 컨테이너 (Standalone)' : key,
+        isStandalone: key === '__standalone__',
+        items: list.sort((a, b) =>
+          (a.Names?.[0] || a.Id).localeCompare(b.Names?.[0] || b.Id)
+        ),
+        runningCount: list.filter((c) => c.State === 'running').length,
+      }))
+      .sort((a, b) => {
+        if (a.isStandalone !== b.isStandalone) return a.isStandalone ? 1 : -1;
+        return a.label.localeCompare(b.label);
+      });
+  }, [containers]);
+
+  const toggleGroup = (key: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const handleGroupRestart = async (items: DockerContainer[]) => {
+    for (const c of items) {
+      setBusyId(c.Id);
+      try {
+        await api.containerAction(nodeId, c.Id, 'restart');
+      } catch {
+        // continue with remaining containers
+      }
+    }
+    setBusyId(null);
+    await loadData();
+  };
+
+  const handleGroupUpdate = async (label: string, items: DockerContainer[]) => {
+    setUpdateTarget({ id: label, name: `${label} 스택 (${items.length}개)` });
+    setUpdateOutput('');
+    setUpdating(true);
+    try {
+      for (const c of items) {
+        await api.updateContainer(nodeId, c.Id, (chunk) => {
+          setUpdateOutput((prev) => prev + chunk);
+        });
+      }
+      await loadData();
+    } catch (e) {
+      setUpdateOutput(
+        (prev) => prev + `\n[ERROR] ${e instanceof Error ? e.message : '스택 업데이트 실패'}\n`
+      );
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const renderContainerRow = (c: DockerContainer) => {
+    const name = c.Names?.[0]?.replace(/^\//, '') || c.Id.slice(0, 12);
+    const isRunning = c.State === 'running';
+    const cStat = statsMap[c.Id];
+    const ports = (c.Ports || [])
+      .filter((p) => p.PublicPort)
+      .map((p) => `${p.PublicPort}→${p.PrivatePort}/${p.Type}`)
+      .join(', ');
+
+    return (
+      <tr key={c.Id} className="hover:bg-slate-50/80">
+        <td className="px-5 py-3">
+          <div className="font-medium text-slate-900">{name}</div>
+          <div className="text-xs font-mono text-slate-400">{c.Id.slice(0, 12)}</div>
+        </td>
+        <td className="px-4 py-3">
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
+              isRunning
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                : 'bg-slate-100 text-slate-500 border border-slate-200'
             }`}
           >
-            <Box className="w-4 h-4" />
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isRunning ? 'bg-emerald-500' : 'bg-slate-400'
+              }`}
+            />
+            {c.State}
+          </span>
+          <div className="text-xs text-slate-400 mt-1">{c.Status}</div>
+        </td>
+        <td className="px-4 py-3 hidden sm:table-cell font-mono text-xs">
+          {isRunning && cStat ? (
+            <div className="space-y-0.5">
+              <div className="text-blue-600">CPU {cStat.cpuPercent.toFixed(1)}%</div>
+              <div className="text-purple-600">RAM {formatBytes(cStat.memUsage)}</div>
+            </div>
+          ) : (
+            <span className="text-slate-300">-</span>
+          )}
+        </td>
+        <td className="px-4 py-3 text-xs font-mono text-slate-600 hidden lg:table-cell max-w-[240px] truncate">
+          {c.Image}
+        </td>
+        <td className="px-4 py-3 text-xs font-mono text-slate-500 hidden md:table-cell">
+          {ports || '-'}
+        </td>
+        <td className="px-4 py-3 text-right">
+          <div className="inline-flex items-center gap-1">
+            {!isRunning ? (
+              <button
+                disabled={busyId === c.Id}
+                onClick={() => handleAction(c, 'start')}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-emerald-600 disabled:opacity-40"
+                title="시작"
+              >
+                <Play className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                disabled={busyId === c.Id}
+                onClick={() => handleAction(c, 'stop')}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-amber-600 disabled:opacity-40"
+                title="중지"
+              >
+                <Square className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              disabled={busyId === c.Id}
+              onClick={() => handleAction(c, 'restart')}
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-blue-600 disabled:opacity-40"
+              title="재시작"
+            >
+              <RotateCw className="w-4 h-4" />
+            </button>
+            <button
+              disabled={busyId === c.Id || updating}
+              onClick={() => void handleUpdateContainer(c)}
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-purple-600 hover:text-purple-700 disabled:opacity-40"
+              title="최신 이미지로 업데이트"
+            >
+              <ArrowUpCircle className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setLogTarget({ id: c.Id, name })}
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900"
+              title="실시간 로그"
+            >
+              <FileText className="w-4 h-4" />
+            </button>
+            {isRunning && (
+              <button
+                onClick={() => setTermTarget({ id: c.Id, name })}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-cyan-600 hover:text-cyan-700"
+                title="웹 터미널 (Exec)"
+              >
+                <Terminal className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              disabled={busyId === c.Id}
+              onClick={() => handleRemoveContainer(c)}
+              className="p-1.5 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-500 disabled:opacity-40"
+              title="삭제"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  };
+
+  return (
+    <div className="flex flex-col h-full">
+      {/* Sub-header (Agy Hub pill segmented control) */}
+      <div className="flex items-center justify-between px-4 md:px-5 py-2.5 border-b border-slate-100 bg-white">
+        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+          <button
+            onClick={() => setSubTab('containers')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+              subTab === 'containers'
+                ? 'bg-white text-slate-900 shadow-2xs font-semibold'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Box className="w-3.5 h-3.5" />
             <span>컨테이너 ({containers.length})</span>
           </button>
           <button
             onClick={() => setSubTab('images')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
               subTab === 'images'
-                ? 'bg-blue-600 text-white'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                ? 'bg-white text-slate-900 shadow-2xs font-semibold'
+                : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <Layers className="w-4 h-4" />
+            <Layers className="w-3.5 h-3.5" />
             <span>이미지</span>
           </button>
         </div>
 
-        <button
-          onClick={loadData}
-          className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
-          title="새로고침"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {subTab === 'containers' && (
+            <button
+              onClick={() => setGroupByStack((g) => !g)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
+                groupByStack
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+              title="스택(기능)별 묶음 보기 전환"
+            >
+              {groupByStack ? (
+                <>
+                  <FolderKanban className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">스택별 묶음</span>
+                </>
+              ) : (
+                <>
+                  <List className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">전체 나열</span>
+                </>
+              )}
+            </button>
+          )}
+          <button
+            onClick={loadData}
+            className="p-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-500"
+            title="새로고침"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
       </div>
 
       {error && (
-        <div className="m-4 p-3 rounded-lg bg-red-950/60 border border-red-800 text-red-300 text-sm">
+        <div className="m-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-600 text-xs">
           {error}
         </div>
       )}
 
-      {/* Containers table */}
+      {/* Containers table (Grouped by Stack or Flat list) */}
       {subTab === 'containers' ? (
-        <div className="flex-1 overflow-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="text-xs uppercase text-slate-400 bg-slate-900/40 border-b border-slate-800 sticky top-0">
-              <tr>
-                <th className="px-5 py-3">컨테이너</th>
-                <th className="px-4 py-3">상태</th>
-                <th className="px-4 py-3 hidden sm:table-cell">CPU / RAM</th>
-                <th className="px-4 py-3 hidden lg:table-cell">이미지</th>
-                <th className="px-4 py-3 hidden md:table-cell">포트</th>
-                <th className="px-4 py-3 text-right">제어</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {containers.map((c) => {
-                const name = c.Names?.[0]?.replace(/^\//, '') || c.Id.slice(0, 12);
-                const isRunning = c.State === 'running';
-                const cStat = statsMap[c.Id];
-                const ports = (c.Ports || [])
-                  .filter((p) => p.PublicPort)
-                  .map((p) => `${p.PublicPort}→${p.PrivatePort}/${p.Type}`)
-                  .join(', ');
-
+        <div className="flex-1 overflow-auto bg-slate-50/40">
+          {groupByStack ? (
+            <div className="p-3 md:p-4 space-y-3">
+              {groupedContainers.map((group) => {
+                const isCollapsed = collapsedGroups.has(group.key);
                 return (
-                  <tr key={c.Id} className="hover:bg-slate-800/40">
-                    <td className="px-5 py-3">
-                      <div className="font-medium text-slate-100">{name}</div>
-                      <div className="text-xs font-mono text-slate-500">
-                        {c.Id.slice(0, 12)}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                          isRunning
-                            ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                            : 'bg-slate-800 text-slate-400 border border-slate-700'
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isRunning ? 'bg-emerald-400' : 'bg-slate-500'
+                  <div
+                    key={group.key}
+                    className="border border-slate-200/90 rounded-2xl overflow-hidden bg-white shadow-2xs"
+                  >
+                    {/* Stack Group Header */}
+                    <div
+                      onClick={() => toggleGroup(group.key)}
+                      className="px-4 py-2.5 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between gap-2 cursor-pointer select-none hover:bg-slate-100/70"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {isCollapsed ? (
+                          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                        )}
+                        <FolderKanban
+                          className={`w-4 h-4 shrink-0 ${
+                            group.isStandalone ? 'text-slate-400' : 'text-blue-500'
                           }`}
                         />
-                        {c.State}
-                      </span>
-                      <div className="text-xs text-slate-500 mt-1">{c.Status}</div>
-                    </td>
-                    <td className="px-4 py-3 hidden sm:table-cell font-mono text-xs">
-                      {isRunning && cStat ? (
-                        <div className="space-y-0.5">
-                          <div className="text-blue-300">
-                            CPU {cStat.cpuPercent.toFixed(1)}%
-                          </div>
-                          <div className="text-purple-300">
-                            RAM {formatBytes(cStat.memUsage)}
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-slate-600">-</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-xs font-mono text-slate-300 hidden lg:table-cell max-w-[240px] truncate">
-                      {c.Image}
-                    </td>
-                    <td className="px-4 py-3 text-xs font-mono text-slate-400 hidden md:table-cell">
-                      {ports || '-'}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1">
-                        {!isRunning ? (
-                          <button
-                            disabled={busyId === c.Id}
-                            onClick={() => handleAction(c, 'start')}
-                            className="p-1.5 rounded hover:bg-slate-700 text-emerald-400 disabled:opacity-40"
-                            title="시작"
-                          >
-                            <Play className="w-4 h-4" />
-                          </button>
-                        ) : (
-                          <button
-                            disabled={busyId === c.Id}
-                            onClick={() => handleAction(c, 'stop')}
-                            className="p-1.5 rounded hover:bg-slate-700 text-amber-400 disabled:opacity-40"
-                            title="중지"
-                          >
-                            <Square className="w-4 h-4" />
-                          </button>
-                        )}
+                        <span className="font-semibold text-sm text-slate-900 truncate">
+                          {group.label}
+                        </span>
+                        <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 shrink-0">
+                          {group.runningCount}/{group.items.length} 실행중
+                        </span>
+                      </div>
+
+                      <div
+                        className="flex items-center gap-1.5 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <button
-                          disabled={busyId === c.Id}
-                          onClick={() => handleAction(c, 'restart')}
-                          className="p-1.5 rounded hover:bg-slate-700 text-blue-400 disabled:opacity-40"
-                          title="재시작"
+                          disabled={updating || busyId !== null}
+                          onClick={() => void handleGroupRestart(group.items)}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs text-slate-700 disabled:opacity-40"
+                          title="이 스택 컨테이너 전체 재시작"
                         >
-                          <RotateCw className="w-4 h-4" />
+                          <RotateCw className="w-3.5 h-3.5 text-blue-500" />
+                          <span className="hidden sm:inline">전체 재시작</span>
                         </button>
                         <button
-                          disabled={busyId === c.Id || updating}
-                          onClick={() => void handleUpdateContainer(c)}
-                          className="p-1.5 rounded hover:bg-slate-700 text-purple-400 hover:text-purple-300 disabled:opacity-40"
-                          title="최신 이미지로 업데이트"
+                          disabled={updating || busyId !== null}
+                          onClick={() => void handleGroupUpdate(group.label, group.items)}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 border border-purple-200 text-xs font-medium text-purple-700 disabled:opacity-40"
+                          title="이 스택 컨테이너 전체 최신 이미지로 업데이트"
                         >
-                          <ArrowUpCircle className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => setLogTarget({ id: c.Id, name })}
-                          className="p-1.5 rounded hover:bg-slate-700 text-slate-300 hover:text-white"
-                          title="실시간 로그"
-                        >
-                          <FileText className="w-4 h-4" />
-                        </button>
-                        {isRunning && (
-                          <button
-                            onClick={() => setTermTarget({ id: c.Id, name })}
-                            className="p-1.5 rounded hover:bg-slate-700 text-cyan-400 hover:text-cyan-300"
-                            title="웹 터미널 (Exec)"
-                          >
-                            <Terminal className="w-4 h-4" />
-                          </button>
-                        )}
-                        <button
-                          disabled={busyId === c.Id}
-                          onClick={() => handleRemoveContainer(c)}
-                          className="p-1.5 rounded hover:bg-slate-700 text-slate-400 hover:text-red-400 disabled:opacity-40"
-                          title="삭제"
-                        >
-                          <Trash2 className="w-4 h-4" />
+                          <ArrowUpCircle className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">스택 업데이트</span>
                         </button>
                       </div>
-                    </td>
-                  </tr>
+                    </div>
+
+                    {!isCollapsed && (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm text-left">
+                          <tbody className="divide-y divide-slate-100">
+                            {group.items.map(renderContainerRow)}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
               {!loading && containers.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-5 py-12 text-center text-slate-500">
-                    컨테이너가 없습니다.
-                  </td>
-                </tr>
+                <div className="py-12 text-center text-slate-400 text-sm">
+                  컨테이너가 없습니다.
+                </div>
               )}
-            </tbody>
-          </table>
+            </div>
+          ) : (
+            <table className="w-full text-sm text-left bg-white">
+              <thead className="text-[11px] font-semibold text-slate-400 bg-slate-50/80 border-b border-slate-100 sticky top-0">
+                <tr>
+                  <th className="px-5 py-2.5">컨테이너</th>
+                  <th className="px-4 py-2.5">상태</th>
+                  <th className="px-4 py-2.5 hidden sm:table-cell">CPU / RAM</th>
+                  <th className="px-4 py-2.5 hidden lg:table-cell">이미지</th>
+                  <th className="px-4 py-2.5 hidden md:table-cell">포트</th>
+                  <th className="px-4 py-2.5 text-right">제어</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {containers.map(renderContainerRow)}
+                {!loading && containers.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-5 py-12 text-center text-slate-400">
+                      컨테이너가 없습니다.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          )}
         </div>
       ) : (
         /* Images table */
-        <div className="flex-1 overflow-auto">
+        <div className="flex-1 overflow-auto bg-white">
           <table className="w-full text-sm text-left">
-            <thead className="text-xs uppercase text-slate-400 bg-slate-900/40 border-b border-slate-800 sticky top-0">
+            <thead className="text-[11px] font-semibold text-slate-400 bg-slate-50/80 border-b border-slate-100 sticky top-0">
               <tr>
-                <th className="px-5 py-3">태그 / 저장소</th>
-                <th className="px-4 py-3 w-32">ID</th>
-                <th className="px-4 py-3 w-28">크기</th>
-                <th className="px-4 py-3 w-24 text-right">삭제</th>
+                <th className="px-5 py-2.5">태그 / 저장소</th>
+                <th className="px-4 py-2.5 w-32">ID</th>
+                <th className="px-4 py-2.5 w-28">크기</th>
+                <th className="px-4 py-2.5 w-24 text-right">삭제</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
+            <tbody className="divide-y divide-slate-100">
               {images.map((img) => (
-                <tr key={img.Id} className="hover:bg-slate-800/40">
-                  <td className="px-5 py-3 font-mono text-xs text-slate-200">
+                <tr key={img.Id} className="hover:bg-slate-50/80">
+                  <td className="px-5 py-3 font-mono text-xs text-slate-800">
                     {img.RepoTags?.join(', ') || '<none>'}
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-slate-400">
                     {img.Id.replace('sha256:', '').slice(0, 12)}
                   </td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-300">
+                  <td className="px-4 py-3 font-mono text-xs text-slate-600">
                     {formatBytes(img.Size)}
                   </td>
                   <td className="px-4 py-3 text-right">
                     <button
                       disabled={busyId === img.Id}
                       onClick={() => handleRemoveImage(img)}
-                      className="p-1.5 rounded hover:bg-slate-700 text-slate-400 hover:text-red-400 disabled:opacity-40"
+                      className="p-1.5 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-500 disabled:opacity-40"
                       title="이미지 삭제"
                     >
                       <Trash2 className="w-4 h-4" />

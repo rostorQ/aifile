@@ -113,15 +113,15 @@ export const ContextMenu: React.FC<Props> = ({
         onClose();
       }}
       className={`w-full flex items-center justify-between gap-4 transition-colors disabled:opacity-35 disabled:pointer-events-none ${
-        isMobile ? 'px-5 min-h-[48px] text-sm active:bg-slate-800' : 'px-3 py-1.5 text-xs'
-      } ${danger ? 'text-red-400 hover:bg-red-950/60' : 'text-slate-200 hover:bg-slate-800'}`}
+        isMobile ? 'px-5 min-h-[48px] text-sm active:bg-slate-100' : 'px-3 py-1.5 text-xs'
+      } ${danger ? 'text-red-600 hover:bg-red-50' : 'text-slate-700 hover:bg-slate-100'}`}
     >
       <span className="flex items-center gap-3">
         {icon}
         <span>{label}</span>
       </span>
       {!isMobile && shortcut && (
-        <span className="text-[10px] font-mono text-slate-500">{shortcut}</span>
+        <span className="text-[10px] font-mono text-slate-400">{shortcut}</span>
       )}
     </button>
   );
@@ -177,7 +177,7 @@ export const ContextMenu: React.FC<Props> = ({
               onClick={() => onCompose(entry)}
             />
           )}
-          <div className="my-1 border-t border-slate-800" />
+          <div className="my-1 border-t border-slate-100" />
         </>
       )}
 
@@ -221,7 +221,7 @@ export const ContextMenu: React.FC<Props> = ({
 
       {selectedCount > 0 && (
         <>
-          <div className="my-1 border-t border-slate-800" />
+          <div className="my-1 border-t border-slate-100" />
           <Item
             icon={<Trash2 className={iconSize} />}
             label={selectedCount > 1 ? `삭제 (${selectedCount}개)` : '삭제'}
@@ -239,20 +239,20 @@ export const ContextMenu: React.FC<Props> = ({
     return (
       <div
         onClick={onClose}
-        className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-end"
+        className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[1px] flex items-end"
       >
         <div
           ref={menuRef}
           onClick={(e) => e.stopPropagation()}
-          className="w-full bg-slate-900 border-t border-slate-700 rounded-t-2xl shadow-2xl max-h-[82dvh] flex flex-col pb-[env(safe-area-inset-bottom)]"
+          className="w-full bg-white border-t border-slate-200 rounded-t-2xl shadow-2xl max-h-[82dvh] flex flex-col pb-[env(safe-area-inset-bottom)]"
         >
           <div className="flex justify-center pt-2.5 pb-1">
-            <div className="w-10 h-1 rounded-full bg-slate-700" />
+            <div className="w-10 h-1 rounded-full bg-slate-200" />
           </div>
           {entry && (
-            <div className="px-5 py-2.5 border-b border-slate-800 flex items-center gap-2.5 min-w-0">
+            <div className="px-5 py-2.5 border-b border-slate-100 flex items-center gap-2.5 min-w-0">
               <FileTypeIcon name={entry.name} isDir={entry.isDir} className="w-5 h-5" />
-              <span className="text-sm font-semibold text-slate-100 truncate">
+              <span className="text-sm font-semibold text-slate-900 truncate">
                 {selectedCount > 1 ? `${selectedCount}개 항목 선택됨` : entry.name}
               </span>
             </div>
@@ -268,7 +268,7 @@ export const ContextMenu: React.FC<Props> = ({
     <div
       ref={menuRef}
       style={{ left: pos.left, top: pos.top }}
-      className="fixed z-50 w-56 py-1.5 bg-slate-900 border border-slate-700 rounded-lg shadow-2xl select-none"
+      className="fixed z-50 w-56 py-1.5 bg-white border border-slate-200 rounded-xl shadow-xl select-none"
     >
       {menuContent}
     </div>

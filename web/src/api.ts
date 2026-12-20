@@ -40,6 +40,7 @@ export interface DockerContainer {
   Status: string;
   Created: number;
   Ports?: DockerPort[];
+  Labels?: Record<string, string>;
 }
 
 export interface DockerImage {

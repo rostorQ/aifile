@@ -4,6 +4,6 @@
   "description": "Multi-Server File & Docker Manager",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#020617",
-  "theme_color": "#0f172a"
+  "background_color": "#f8fafc",
+  "theme_color": "#ffffff"
 }

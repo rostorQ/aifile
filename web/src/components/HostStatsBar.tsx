@@ -17,8 +17,8 @@ function formatUptime(sec: number): string {
 
 function barColor(pct: number): string {
   if (pct >= 85) return 'bg-red-500';
-  if (pct >= 65) return 'bg-amber-400';
-  return 'bg-emerald-400';
+  if (pct >= 65) return 'bg-amber-500';
+  return 'bg-emerald-500';
 }
 
 export const HostStatsBar: React.FC<Props> = ({ nodeId }) => {
@@ -45,57 +45,59 @@ export const HostStatsBar: React.FC<Props> = ({ nodeId }) => {
   if (!stats) return null;
 
   return (
-    <div className="px-5 py-2 border-b border-slate-800/80 bg-slate-900/30 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+    <div className="px-4 md:px-6 pb-1 flex flex-wrap items-center gap-2 text-xs">
       {/* CPU */}
-      <div className="flex items-center gap-2 min-w-[140px]">
-        <Cpu className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-        <span className="text-slate-400">CPU</span>
-        <div className="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+      <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-slate-200/80 shadow-2xs">
+        <Cpu className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+        <span className="text-slate-500 font-medium">CPU</span>
+        <div className="w-14 h-1.5 bg-slate-100 rounded-full overflow-hidden">
           <div
             className={`h-full transition-all duration-300 ${barColor(stats.cpuPercent)}`}
             style={{ width: `${Math.min(100, stats.cpuPercent)}%` }}
           />
         </div>
-        <span className="font-mono text-slate-200 w-11 text-right">
+        <span className="font-mono font-medium text-slate-800">
           {stats.cpuPercent.toFixed(1)}%
         </span>
       </div>
 
       {/* RAM */}
-      <div className="flex items-center gap-2 min-w-[200px]">
-        <MemoryStick className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-        <span className="text-slate-400">RAM</span>
-        <div className="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+      <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-slate-200/80 shadow-2xs">
+        <MemoryStick className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+        <span className="text-slate-500 font-medium">RAM</span>
+        <div className="w-14 h-1.5 bg-slate-100 rounded-full overflow-hidden">
           <div
             className={`h-full transition-all duration-300 ${barColor(stats.memPercent)}`}
             style={{ width: `${Math.min(100, stats.memPercent)}%` }}
           />
         </div>
-        <span className="font-mono text-slate-200">
+        <span className="font-mono font-medium text-slate-800">
           {formatBytes(stats.memUsedBytes)} / {formatBytes(stats.memTotalBytes)}
         </span>
       </div>
 
       {/* Disk */}
-      <div className="flex items-center gap-2 min-w-[200px]">
-        <HardDrive className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-        <span className="text-slate-400">Disk</span>
-        <div className="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+      <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-slate-200/80 shadow-2xs">
+        <HardDrive className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+        <span className="text-slate-500 font-medium">Disk</span>
+        <div className="w-14 h-1.5 bg-slate-100 rounded-full overflow-hidden">
           <div
             className={`h-full transition-all duration-300 ${barColor(stats.diskPercent)}`}
             style={{ width: `${Math.min(100, stats.diskPercent)}%` }}
           />
         </div>
-        <span className="font-mono text-slate-200">
+        <span className="font-mono font-medium text-slate-800">
           {formatBytes(stats.diskUsed)} / {formatBytes(stats.diskTotal)}
         </span>
       </div>
 
       {/* Uptime */}
-      <div className="flex items-center gap-1.5 text-slate-400 ml-auto">
-        <Clock className="w-3.5 h-3.5 text-slate-500" />
-        <span>Uptime:</span>
-        <span className="font-mono text-slate-200">{formatUptime(stats.uptimeSeconds)}</span>
+      <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200/80 text-slate-500 ml-auto">
+        <Clock className="w-3.5 h-3.5 text-slate-400" />
+        <span>가동</span>
+        <span className="font-mono font-medium text-slate-800">
+          {formatUptime(stats.uptimeSeconds)}
+        </span>
       </div>
     </div>
   );
