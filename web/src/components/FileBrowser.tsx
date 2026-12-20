@@ -432,8 +432,26 @@ export const FileBrowser: React.FC<Props> = ({
     }
   }, [renamingPath, renameValue, entries, currentPath, nodeId, conflictPolicy, showToast]);
 
+  const handleDownloadZip = useCallback(
+    async (pathsArg?: string[], zipName?: string) => {
+      const paths = pathsArg || Array.from(selectedPaths);
+      if (paths.length === 0) return;
+      showToast('ZIP 압축 다운로드를 준비 중입니다...');
+      try {
+        await api.downloadZip(nodeId, paths, zipName);
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : 'ZIP 다운로드 실패', 'error');
+      }
+    },
+    [nodeId, selectedPaths, showToast]
+  );
+
   const handleDownload = useCallback(
     (entry: FileEntry) => {
+      if (entry.isDir) {
+        void handleDownloadZip([entry.path], `${entry.name}.zip`);
+        return;
+      }
       const a = document.createElement('a');
       a.href = api.downloadUrl(nodeId, entry.path);
       a.download = entry.name;
@@ -441,21 +459,7 @@ export const FileBrowser: React.FC<Props> = ({
       a.click();
       document.body.removeChild(a);
     },
-    [nodeId]
-  );
-
-  const handleDownloadZip = useCallback(
-    async (pathsArg?: string[]) => {
-      const paths = pathsArg || Array.from(selectedPaths);
-      if (paths.length === 0) return;
-      showToast('ZIP 압축 다운로드를 준비 중입니다...');
-      try {
-        await api.downloadZip(nodeId, paths);
-      } catch (e) {
-        showToast(e instanceof Error ? e.message : 'ZIP 다운로드 실패', 'error');
-      }
-    },
-    [nodeId, selectedPaths, showToast]
+    [nodeId, handleDownloadZip]
   );
 
   const handleOpen = useCallback(
@@ -1497,18 +1501,16 @@ export const FileBrowser: React.FC<Props> = ({
                             <Eye className="w-3.5 h-3.5" />
                           </button>
                         )}
-                      {!entry.isDir && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDownload(entry);
-                          }}
-                          className="p-1 rounded hover:bg-slate-700 text-slate-400 hover:text-emerald-400"
-                          title="다운로드"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDownload(entry);
+                        }}
+                        className="p-1 rounded hover:bg-slate-700 text-slate-400 hover:text-emerald-400"
+                        title={entry.isDir ? '폴더 다운로드 (ZIP)' : '다운로드'}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                     <button
                       onClick={(e) => {

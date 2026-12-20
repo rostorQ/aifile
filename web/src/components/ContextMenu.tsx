@@ -151,13 +151,11 @@ export const ContextMenu: React.FC<Props> = ({
             shortcut="Enter"
             onClick={() => onOpen(entry)}
           />
-          {!entry.isDir && (
-            <Item
-              icon={<Download className={`${iconSize} text-emerald-400`} />}
-              label="다운로드"
-              onClick={() => onDownload(entry)}
-            />
-          )}
+          <Item
+            icon={<Download className={`${iconSize} text-emerald-400`} />}
+            label={entry.isDir ? '폴더 다운로드 (ZIP)' : '다운로드'}
+            onClick={() => onDownload(entry)}
+          />
           {!entry.isDir && (
             <Item
               icon={<Share2 className={`${iconSize} text-blue-400`} />}
